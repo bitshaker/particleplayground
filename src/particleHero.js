@@ -42,6 +42,9 @@ const defaults = {
   cameraY: 0,
   autoRotate: true,
   rotationSpeed: 0.15,
+  backgroundMode: 'transparent',
+  backgroundColors: ['#050607', '#101827'],
+  backgroundOpacity: 0,
 };
 
 export function createParticleHero(container, options = {}) {
@@ -49,6 +52,7 @@ export function createParticleHero(container, options = {}) {
   if (!root) throw new Error('createParticleHero: container not found');
 
   const preset = { ...defaults, ...options };
+  applyContainerBackground(root, preset);
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const mobile = window.matchMedia('(max-width: 720px)').matches;
   const density = reducedMotion ? Math.min(preset.density, 4000) : mobile ? Math.floor(preset.density * 0.45) : preset.density;
@@ -178,6 +182,30 @@ export function createParticleHero(container, options = {}) {
       material.dispose();
       renderer.dispose();
     },
+  };
+}
+
+function applyContainerBackground(root, preset) {
+  const mode = preset.backgroundMode ?? 'transparent';
+  if (mode === 'transparent') return;
+  const opacity = preset.backgroundOpacity ?? 1;
+  const colorA = preset.backgroundColors?.[0] ?? '#050607';
+  const colorB = preset.backgroundColors?.[1] ?? '#101827';
+  const a = hexToRgb(colorA);
+  const b = hexToRgb(colorB);
+  root.style.background = mode === 'solid'
+    ? `rgba(${a.r}, ${a.g}, ${a.b}, ${opacity})`
+    : `linear-gradient(135deg, rgba(${a.r}, ${a.g}, ${a.b}, ${opacity}), rgba(${b.r}, ${b.g}, ${b.b}, ${opacity}))`;
+}
+
+function hexToRgb(hex) {
+  const value = hex.replace('#', '');
+  const full = value.length === 3 ? value.split('').map((char) => char + char).join('') : value;
+  const number = Number.parseInt(full, 16);
+  return {
+    r: (number >> 16) & 255,
+    g: (number >> 8) & 255,
+    b: number & 255,
   };
 }
 

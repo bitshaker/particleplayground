@@ -94,7 +94,7 @@ app.innerHTML = `
             <button type="button">Request Access</button>
           </div>
         </article>
-        <section class="preview-content">
+        <section class="preview-content" id="previewContent">
           <div>
             <p class="eyebrow">Embedded Elements</p>
             <h3>Particles can live inside sections, cards, callouts, and product modules too.</h3>
@@ -169,6 +169,18 @@ app.innerHTML = `
         </div>
         <label>Bloom <input data-key="bloom" type="range" min="0" max="1.5" step="0.01" /></label>
         <label>Vignette <input data-key="vignette" type="range" min="0" max="1" step="0.01" /></label>
+        <label>Background
+          <select data-key="backgroundMode">
+            <option value="transparent">Transparent</option>
+            <option value="solid">Solid</option>
+            <option value="gradient">Gradient</option>
+          </select>
+        </label>
+        <label>BG Opacity <input data-key="backgroundOpacity" type="range" min="0" max="1" step="0.01" /></label>
+        <div class="colors">
+          <input data-bg-color="0" type="color" />
+          <input data-bg-color="1" type="color" />
+        </div>
       </section>
     </aside>
   </main>
@@ -501,9 +513,15 @@ function syncUniforms() {
   uniforms.uColorC.value.set(state.colors[2]);
   bloomPass.strength = state.bloom;
   applyCameraState();
+  applyEditorBackground();
   document.querySelector('#hudTitle').textContent = state.name;
   document.querySelector('#snippet').value = makeSnippet();
   if (previewMode === 'page') schedulePreviewRender();
+}
+
+function applyEditorBackground() {
+  const editor = document.querySelector('#editorView');
+  editor.style.background = backgroundCss(state, 'editor');
 }
 
 function applyCameraState() {
@@ -583,6 +601,13 @@ function setupControls() {
     });
   });
 
+  document.querySelectorAll('[data-bg-color]').forEach((input) => {
+    input.addEventListener('input', () => {
+      state.backgroundColors[Number(input.dataset.bgColor)] = input.value;
+      syncUniforms();
+    });
+  });
+
   document.querySelector('#resetPreset').addEventListener('click', () => {
     Object.assign(state, structuredClone(PRESETS[presetSelect.value]));
     normalizeState();
@@ -608,6 +633,9 @@ function refreshControls() {
   });
   document.querySelectorAll('[data-color-index]').forEach((input) => {
     input.value = state.colors[Number(input.dataset.colorIndex)];
+  });
+  document.querySelectorAll('[data-bg-color]').forEach((input) => {
+    input.value = state.backgroundColors[Number(input.dataset.bgColor)];
   });
   document.querySelector('#snippet').value = makeSnippet();
 }
@@ -648,6 +676,9 @@ function normalizeState() {
   state.terrainMotion ??= state.shape === 'topographic' ? 2.5 : 0;
   state.terrainScale ??= 0.08;
   state.colors ??= ['#7ee7ff', '#d66ff8', '#fff7c8'];
+  state.backgroundMode ??= 'transparent';
+  state.backgroundColors ??= ['#050607', '#101827'];
+  state.backgroundOpacity ??= state.backgroundMode === 'transparent' ? 0 : 1;
 }
 
 async function copySnippet() {
@@ -723,6 +754,9 @@ function renderPreview() {
     cameraZ: Math.max(42, state.cameraZ * 0.74),
     interactionStrength: state.interactionStrength * 0.8,
     vignette: Math.min(1, state.vignette + 0.12),
+    backgroundMode: 'solid',
+    backgroundColors: [state.backgroundColors[0], state.backgroundColors[1]],
+    backgroundOpacity: Math.max(0.86, state.backgroundOpacity),
   };
   const tilePresetB = {
     ...structuredClone(state),
@@ -731,11 +765,27 @@ function renderPreview() {
     size: state.size * 1.15,
     autoRotate: true,
     rotationSpeed: state.rotationSpeed || 0.18,
+    backgroundMode: 'transparent',
+    backgroundOpacity: 0,
   };
 
+  applyPreviewBackgrounds(heroPreset);
   previewHero = createParticleHero('#previewHero', heroPreset);
   previewTileA = createParticleHero('#previewTileA', tilePresetA);
   previewTileB = createParticleHero('#previewTileB', tilePresetB);
+}
+
+function applyPreviewBackgrounds(preset) {
+  const hero = document.querySelector('#previewHero');
+  const page = document.querySelector('#pagePreview');
+  const content = document.querySelector('#previewContent');
+  const tileA = document.querySelector('#previewTileA');
+  const tileB = document.querySelector('#previewTileB');
+  page.style.background = '#f4f0e8';
+  hero.style.background = backgroundCss(preset, 'preview');
+  content.style.background = preset.backgroundMode === 'transparent' ? '#f4f0e8' : '#eceff1';
+  tileA.style.background = backgroundCss({ ...preset, backgroundMode: 'solid', backgroundOpacity: 0.94 }, 'preview');
+  tileB.style.background = 'transparent';
 }
 
 function destroyPreview() {
@@ -745,6 +795,33 @@ function destroyPreview() {
   previewHero = null;
   previewTileA = null;
   previewTileB = null;
+}
+
+function backgroundCss(preset, context = 'preview') {
+  const mode = preset.backgroundMode ?? 'transparent';
+  const opacity = preset.backgroundOpacity ?? 0;
+  const colorA = preset.backgroundColors?.[0] ?? '#050607';
+  const colorB = preset.backgroundColors?.[1] ?? '#101827';
+  if (mode === 'transparent') {
+    return context === 'editor'
+      ? 'linear-gradient(45deg, #090b0d 25%, #050607 25%, #050607 50%, #090b0d 50%, #090b0d 75%, #050607 75%) 0 0 / 32px 32px'
+      : 'transparent';
+  }
+  const a = hexToRgb(colorA);
+  const b = hexToRgb(colorB);
+  if (mode === 'solid') return `rgba(${a.r}, ${a.g}, ${a.b}, ${opacity})`;
+  return `linear-gradient(135deg, rgba(${a.r}, ${a.g}, ${a.b}, ${opacity}), rgba(${b.r}, ${b.g}, ${b.b}, ${opacity}))`;
+}
+
+function hexToRgb(hex) {
+  const value = hex.replace('#', '');
+  const full = value.length === 3 ? value.split('').map((char) => char + char).join('') : value;
+  const number = Number.parseInt(full, 16);
+  return {
+    r: (number >> 16) & 255,
+    g: (number >> 8) & 255,
+    b: number & 255,
+  };
 }
 
 canvas.addEventListener('pointermove', setPointer);

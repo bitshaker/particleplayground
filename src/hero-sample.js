@@ -24,4 +24,7 @@ createParticleHero('#hero', {
   cameraZ: 76,
   autoRotate: true,
   rotationSpeed: 0.16,
+  backgroundMode: 'gradient',
+  backgroundColors: ['#030405', '#10212a'],
+  backgroundOpacity: 1,
 });
