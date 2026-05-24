@@ -139,6 +139,15 @@ app.innerHTML = `
         <label>Turbulence <input data-key="turbulence" type="range" min="0" max="3" step="0.01" /></label>
         <label>Terrain Motion <input data-key="terrainMotion" type="range" min="0" max="8" step="0.05" /></label>
         <label>Terrain Scale <input data-key="terrainScale" type="range" min="0.02" max="0.35" step="0.01" /></label>
+        <label>Beam Size <input data-key="beamSize" type="range" min="0.2" max="4" step="0.05" /></label>
+        <label>Pulse Size <input data-key="pulseSize" type="range" min="0.015" max="0.25" step="0.005" /></label>
+        <label>Floor Spill <input data-key="floorSpill" type="range" min="0" max="1.5" step="0.05" /></label>
+        <label>Pulse Direction
+          <select data-key="pulseDirection">
+            <option value="down">Down</option>
+            <option value="up">Up</option>
+          </select>
+        </label>
         <label>Interaction
           <select data-key="interaction">
             <option value="repel">Repel</option>
@@ -235,6 +244,9 @@ const uniforms = {
   uTurbulence: { value: state.turbulence },
   uTerrainMotion: { value: state.terrainMotion },
   uTerrainScale: { value: state.terrainScale },
+  uPulseSize: { value: state.pulseSize },
+  uPulseDirection: { value: state.pulseDirection === 'up' ? -1 : 1 },
+  uFloorSpill: { value: state.floorSpill },
   uPointer: { value: pointer.smooth },
   uPointerActive: { value: 0 },
   uPointerRadius: { value: state.interactionRadius },
@@ -270,6 +282,8 @@ const material = new ShaderMaterial({
     uniform float uTurbulence;
     uniform float uTerrainMotion;
     uniform float uTerrainScale;
+    uniform float uPulseSize;
+    uniform float uPulseDirection;
     uniform vec2 uPointer;
     uniform float uPointerActive;
     uniform float uPointerRadius;
@@ -301,8 +315,8 @@ const material = new ShaderMaterial({
       float terrainRipple = sin(t * 0.7 + length(position.xy) * uTerrainScale * 0.85);
       p.z += (terrainWave * 0.72 + terrainRipple * 0.28) * uTerrainMotion;
       float beamProgress = clamp((position.y / 150.0) + 0.5, 0.0, 1.0);
-      float pulseHead = fract(1.0 - beamProgress + t * 0.38);
-      float pulse = exp(-pow((pulseHead - 0.14) / 0.055, 2.0));
+      float pulseCenter = uPulseDirection > 0.0 ? fract(1.0 - t * 0.38) : fract(t * 0.38);
+      float pulse = exp(-pow((beamProgress - pulseCenter) / uPulseSize, 2.0));
       if (aKind > 0.5 && aKind < 2.5) {
         p.xz *= 1.0 + pulse * 0.22;
         p.y -= pulse * 1.8;
@@ -352,6 +366,7 @@ const material = new ShaderMaterial({
     uniform float uColorScale;
     uniform float uColorOffset;
     uniform float uVignette;
+    uniform float uFloorSpill;
     uniform vec3 uColorA;
     uniform vec3 uColorB;
     uniform vec3 uColorC;
@@ -380,6 +395,7 @@ const material = new ShaderMaterial({
       float alpha = (core + glow) * mix(1.0, edge, uVignette);
       if (vKind > 0.5 && vKind < 1.5) alpha *= 2.0 + vPulse * 4.0;
       if (vKind > 1.5 && vKind < 2.5) alpha *= 0.86 + vPulse * 1.7;
+      if (vKind > 2.5 && vKind < 3.5) alpha *= uFloorSpill;
       gl_FragColor = vec4(color, alpha);
     }
   `,
@@ -485,21 +501,25 @@ function generatePoint(i, count) {
   }
 
   if (state.shape === 'laserBeam') {
+    const beamSize = state.beamSize ?? 1;
+    const floorSpill = state.floorSpill ?? 1;
+    const floorStart = 0.72;
+    const floorEnd = floorStart + 0.16 * Math.min(1.5, floorSpill);
     if (r1 < 0.38) {
       const y = (r2 - 0.5) * d * 1.28;
-      const spread = 0.18 + Math.pow(r3, 2.4) * 1.2;
+      const spread = (0.18 + Math.pow(r3, 2.4) * 1.2) * beamSize;
       return withKind(new Vector3((random(i + 9) - 0.5) * spread, y, (random(i + 10) - 0.5) * spread), 1);
     }
     if (r1 < 0.72) {
       const y = (r2 - 0.5) * d * 1.18;
       const angle = r3 * Math.PI * 2;
-      const radius = 1.6 + Math.pow(random(i + 11), 1.7) * w * 0.09;
+      const radius = (1.6 + Math.pow(random(i + 11), 1.7) * w * 0.09) * beamSize;
       const twist = y * 0.065;
       return withKind(new Vector3(Math.cos(angle + twist) * radius, y, Math.sin(angle + twist) * radius), 2);
     }
-    if (r1 < 0.88) {
+    if (r1 < floorEnd) {
       const angle = r2 * Math.PI * 2;
-      const radius = Math.pow(r3, 0.55) * w * 0.48;
+      const radius = Math.pow(r3, 0.55) * w * 0.48 * Math.max(0.2, floorSpill);
       const y = -d * 0.62 + Math.sin(radius * 0.16 + angle * 2.0) * 3.5;
       return withKind(new Vector3(Math.cos(angle) * radius, y, Math.sin(angle) * radius * 0.32), 3);
     }
@@ -548,6 +568,9 @@ function syncUniforms() {
   uniforms.uTurbulence.value = state.turbulence;
   uniforms.uTerrainMotion.value = state.terrainMotion ?? 0;
   uniforms.uTerrainScale.value = state.terrainScale ?? 0.08;
+  uniforms.uPulseSize.value = state.pulseSize ?? 0.055;
+  uniforms.uPulseDirection.value = state.pulseDirection === 'up' ? -1 : 1;
+  uniforms.uFloorSpill.value = state.floorSpill ?? 1;
   uniforms.uPointerRadius.value = state.interactionRadius;
   uniforms.uPointerStrength.value = state.interactionStrength;
   uniforms.uInteractionMode.value = modeIndex(state.interaction);
@@ -637,7 +660,7 @@ function setupControls() {
     const key = input.dataset.key;
     input.addEventListener('input', () => {
       state[key] = input.type === 'checkbox' ? input.checked : input.type === 'range' ? Number(input.value) : input.value;
-      if (['density', 'width', 'depth', 'shape', 'connectors'].includes(key)) buildParticles();
+      if (['density', 'width', 'depth', 'shape', 'connectors', 'beamSize', 'floorSpill'].includes(key)) buildParticles();
       syncUniforms();
     });
   });
@@ -723,6 +746,10 @@ function normalizeState() {
   state.cameraZ ??= 74;
   state.terrainMotion ??= state.shape === 'topographic' ? 2.5 : 0;
   state.terrainScale ??= 0.08;
+  state.beamSize ??= 1;
+  state.pulseSize ??= 0.055;
+  state.floorSpill ??= state.shape === 'laserBeam' ? 1 : 0;
+  state.pulseDirection ??= 'down';
   state.colors ??= ['#7ee7ff', '#d66ff8', '#fff7c8'];
   state.backgroundMode ??= 'transparent';
   state.backgroundColors ??= ['#050607', '#101827'];
