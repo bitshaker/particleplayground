@@ -136,6 +136,8 @@ app.innerHTML = `
         <h2>Motion & Interaction</h2>
         <label>Flow Speed <input data-key="flowSpeed" type="range" min="0" max="3" step="0.01" /></label>
         <label>Turbulence <input data-key="turbulence" type="range" min="0" max="3" step="0.01" /></label>
+        <label>Terrain Motion <input data-key="terrainMotion" type="range" min="0" max="8" step="0.05" /></label>
+        <label>Terrain Scale <input data-key="terrainScale" type="range" min="0.02" max="0.35" step="0.01" /></label>
         <label>Interaction
           <select data-key="interaction">
             <option value="repel">Repel</option>
@@ -218,6 +220,8 @@ const uniforms = {
   uSoftness: { value: state.dotSoftness },
   uFlowSpeed: { value: state.flowSpeed },
   uTurbulence: { value: state.turbulence },
+  uTerrainMotion: { value: state.terrainMotion },
+  uTerrainScale: { value: state.terrainScale },
   uPointer: { value: pointer.smooth },
   uPointerActive: { value: 0 },
   uPointerRadius: { value: state.interactionRadius },
@@ -249,6 +253,8 @@ const material = new ShaderMaterial({
     uniform float uSize;
     uniform float uFlowSpeed;
     uniform float uTurbulence;
+    uniform float uTerrainMotion;
+    uniform float uTerrainScale;
     uniform vec2 uPointer;
     uniform float uPointerActive;
     uniform float uPointerRadius;
@@ -275,6 +281,10 @@ const material = new ShaderMaterial({
 
       float wave = sin(t + aSeed * 19.0 + length(position.xy) * 0.1);
       p.z += wave * 0.8 * uTurbulence;
+      float terrainWave = sin(t * 1.35 + position.x * uTerrainScale) *
+        cos(t * 0.9 + position.y * uTerrainScale * 1.35);
+      float terrainRipple = sin(t * 0.7 + length(position.xy) * uTerrainScale * 0.85);
+      p.z += (terrainWave * 0.72 + terrainRipple * 0.28) * uTerrainMotion;
 
       vec2 d = p.xy - uPointer;
       float dist = length(d);
@@ -477,6 +487,8 @@ function syncUniforms() {
   uniforms.uSoftness.value = state.dotSoftness;
   uniforms.uFlowSpeed.value = state.flowSpeed;
   uniforms.uTurbulence.value = state.turbulence;
+  uniforms.uTerrainMotion.value = state.terrainMotion ?? 0;
+  uniforms.uTerrainScale.value = state.terrainScale ?? 0.08;
   uniforms.uPointerRadius.value = state.interactionRadius;
   uniforms.uPointerStrength.value = state.interactionStrength;
   uniforms.uInteractionMode.value = modeIndex(state.interaction);
@@ -633,6 +645,8 @@ function normalizeState() {
   state.cameraX ??= 0;
   state.cameraY ??= 0;
   state.cameraZ ??= 74;
+  state.terrainMotion ??= state.shape === 'topographic' ? 2.5 : 0;
+  state.terrainScale ??= 0.08;
   state.colors ??= ['#7ee7ff', '#d66ff8', '#fff7c8'];
 }
 

@@ -26,6 +26,8 @@ const defaults = {
   dotSoftness: 0.24,
   flowSpeed: 0.7,
   turbulence: 0.78,
+  terrainMotion: 0,
+  terrainScale: 0.08,
   interaction: 'repel',
   interactionRadius: 0.34,
   interactionStrength: 2.1,
@@ -81,6 +83,8 @@ export function createParticleHero(container, options = {}) {
     uSoftness: { value: preset.dotSoftness },
     uFlowSpeed: { value: reducedMotion ? 0.08 : preset.flowSpeed },
     uTurbulence: { value: preset.turbulence },
+    uTerrainMotion: { value: reducedMotion ? 0 : preset.terrainMotion ?? 0 },
+    uTerrainScale: { value: preset.terrainScale ?? 0.08 },
     uPointer: { value: pointer.smooth },
     uPointerActive: { value: 0 },
     uPointerRadius: { value: preset.interactionRadius },
@@ -284,6 +288,8 @@ const vertexShader = `
   uniform float uSize;
   uniform float uFlowSpeed;
   uniform float uTurbulence;
+  uniform float uTerrainMotion;
+  uniform float uTerrainScale;
   uniform vec2 uPointer;
   uniform float uPointerActive;
   uniform float uPointerRadius;
@@ -305,6 +311,10 @@ const vertexShader = `
     float n = noise(vec3(p.xy * 0.035, aSeed * 4.0 + t));
     p += normal * ((n - 0.5) * 4.0 * uTurbulence);
     p.z += sin(t + aSeed * 19.0 + length(position.xy) * 0.1) * 0.8 * uTurbulence;
+    float terrainWave = sin(t * 1.35 + position.x * uTerrainScale) *
+      cos(t * 0.9 + position.y * uTerrainScale * 1.35);
+    float terrainRipple = sin(t * 0.7 + length(position.xy) * uTerrainScale * 0.85);
+    p.z += (terrainWave * 0.72 + terrainRipple * 0.28) * uTerrainMotion;
 
     vec2 d = p.xy - uPointer;
     float dist = length(d);

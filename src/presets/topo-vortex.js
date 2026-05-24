@@ -8,6 +8,8 @@ export default {
   dotSoftness: 0.18,
   flowSpeed: 0.62,
   turbulence: 1.15,
+  terrainMotion: 3.2,
+  terrainScale: 0.08,
   interaction: 'lift',
   interactionRadius: 0.28,
   interactionStrength: 4.4,
