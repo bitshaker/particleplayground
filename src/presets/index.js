@@ -8,6 +8,7 @@ import galaxyRoseArm from './galaxy-rose-arm.js';
 import galaxyVortex from './galaxy-vortex.js';
 import knotNeon from './knot-neon.js';
 import knotOrchid from './knot-orchid.js';
+import laserPulse from './laser-pulse.js';
 import matrixGoldfall from './matrix-goldfall.js';
 import matrixRain from './matrix-rain.js';
 import plasmaSphereConnectors from './plasma-sphere-connectors.js';
@@ -33,6 +34,7 @@ export const PRESETS = {
   [topoMidnightDunes.name]: topoMidnightDunes,
   [knotNeon.name]: knotNeon,
   [knotOrchid.name]: knotOrchid,
+  [laserPulse.name]: laserPulse,
   [plasmaSphereConnectors.name]: plasmaSphereConnectors,
   [plasmaSphereNebula.name]: plasmaSphereNebula,
   [plasmaSphereWeb.name]: plasmaSphereWeb,

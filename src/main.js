@@ -122,6 +122,7 @@ app.innerHTML = `
             <option value="knot">Knot</option>
             <option value="sphere">Plasma Sphere</option>
             <option value="matrixRain">Matrix Rain</option>
+            <option value="laserBeam">Laser Beam</option>
           </select>
         </label>
         <label>Density <input data-key="density" type="range" min="1000" max="70000" step="500" /></label>
@@ -260,6 +261,8 @@ const material = new ShaderMaterial({
     varying float vDepth;
     varying float vHeight;
     varying float vRadial;
+    varying float vKind;
+    varying float vPulse;
     varying vec3 vWorld;
     uniform float uTime;
     uniform float uSize;
@@ -297,6 +300,13 @@ const material = new ShaderMaterial({
         cos(t * 0.9 + position.y * uTerrainScale * 1.35);
       float terrainRipple = sin(t * 0.7 + length(position.xy) * uTerrainScale * 0.85);
       p.z += (terrainWave * 0.72 + terrainRipple * 0.28) * uTerrainMotion;
+      float beamProgress = clamp((position.y / 150.0) + 0.5, 0.0, 1.0);
+      float pulseHead = fract(1.0 - beamProgress + t * 0.38);
+      float pulse = exp(-pow((pulseHead - 0.14) / 0.055, 2.0));
+      if (aKind > 0.5 && aKind < 2.5) {
+        p.xz *= 1.0 + pulse * 0.22;
+        p.y -= pulse * 1.8;
+      }
 
       vec2 d = p.xy - uPointer;
       float dist = length(d);
@@ -317,11 +327,15 @@ const material = new ShaderMaterial({
       vec4 mv = viewMatrix * world;
       gl_Position = projectionMatrix * mv;
       gl_PointSize = uSize * 920.0 * (1.0 / max(12.0, -mv.z));
+      if (aKind > 0.5 && aKind < 1.5) gl_PointSize *= 1.4 + pulse * 2.9;
+      if (aKind > 1.5 && aKind < 2.5) gl_PointSize *= 1.2 + pulse * 1.5;
 
       vSeed = aSeed;
       vDepth = clamp((-mv.z - 20.0) / 110.0, 0.0, 1.0);
       vHeight = clamp((p.z + 45.0) / 90.0, 0.0, 1.0);
       vRadial = clamp(length(p.xy) / 80.0, 0.0, 1.0);
+      vKind = aKind;
+      vPulse = pulse;
       vWorld = world.xyz;
     }
   `,
@@ -330,6 +344,8 @@ const material = new ShaderMaterial({
     varying float vDepth;
     varying float vHeight;
     varying float vRadial;
+    varying float vKind;
+    varying float vPulse;
     varying vec3 vWorld;
     uniform float uSoftness;
     uniform int uColorMode;
@@ -358,8 +374,12 @@ const material = new ShaderMaterial({
       if (uColorMode == 2) colorT = vHeight;
       if (uColorMode == 3) colorT = clamp((vWorld.x + 70.0) / 140.0, 0.0, 1.0);
       vec3 color = gradient(colorT);
+      if (vKind > 0.5 && vKind < 1.5) color = mix(color, vec3(1.0), 0.78 + vPulse * 0.2);
+      if (vKind > 1.5 && vKind < 2.5) color = mix(color, uColorB, 0.45 + vPulse * 0.4);
       float edge = smoothstep(1.25, 0.2, length(vWorld.xy) / 90.0);
       float alpha = (core + glow) * mix(1.0, edge, uVignette);
+      if (vKind > 0.5 && vKind < 1.5) alpha *= 2.0 + vPulse * 4.0;
+      if (vKind > 1.5 && vKind < 2.5) alpha *= 0.86 + vPulse * 1.7;
       gl_FragColor = vec4(color, alpha);
     }
   `,
@@ -464,11 +484,38 @@ function generatePoint(i, count) {
     return new Vector3(x, y, z);
   }
 
+  if (state.shape === 'laserBeam') {
+    if (r1 < 0.38) {
+      const y = (r2 - 0.5) * d * 1.28;
+      const spread = 0.18 + Math.pow(r3, 2.4) * 1.2;
+      return withKind(new Vector3((random(i + 9) - 0.5) * spread, y, (random(i + 10) - 0.5) * spread), 1);
+    }
+    if (r1 < 0.72) {
+      const y = (r2 - 0.5) * d * 1.18;
+      const angle = r3 * Math.PI * 2;
+      const radius = 1.6 + Math.pow(random(i + 11), 1.7) * w * 0.09;
+      const twist = y * 0.065;
+      return withKind(new Vector3(Math.cos(angle + twist) * radius, y, Math.sin(angle + twist) * radius), 2);
+    }
+    if (r1 < 0.88) {
+      const angle = r2 * Math.PI * 2;
+      const radius = Math.pow(r3, 0.55) * w * 0.48;
+      const y = -d * 0.62 + Math.sin(radius * 0.16 + angle * 2.0) * 3.5;
+      return withKind(new Vector3(Math.cos(angle) * radius, y, Math.sin(angle) * radius * 0.32), 3);
+    }
+    return withKind(new Vector3((r2 - 0.5) * w * 1.45, (random(i + 12) - 0.5) * d * 1.08, (r3 - 0.5) * 24), 4);
+  }
+
   const theta = r1 * Math.PI * 2;
   const radius = 8 + Math.pow(r2, 0.55) * w * 0.56;
   const tunnel = (r3 - 0.5) * d;
   const twist = tunnel * 0.045;
   return new Vector3(Math.cos(theta + twist) * radius, Math.sin(theta + twist) * radius, tunnel * 0.22);
+}
+
+function withKind(vector, kind) {
+  vector.kind = kind;
+  return vector;
 }
 
 function buildConnectors(positions, count) {
@@ -522,6 +569,7 @@ function syncUniforms() {
 function applyEditorBackground() {
   const editor = document.querySelector('#editorView');
   editor.style.background = backgroundCss(state, 'editor');
+  document.querySelector('.stage').style.background = backgroundCss(state, 'stage');
 }
 
 function applyCameraState() {
@@ -783,6 +831,9 @@ function applyPreviewBackgrounds(preset) {
   const tileB = document.querySelector('#previewTileB');
   page.style.background = '#f4f0e8';
   hero.style.background = backgroundCss(preset, 'preview');
+  hero.style.setProperty('--preview-overlay', preset.backgroundMode === 'transparent'
+    ? 'linear-gradient(90deg, rgba(5, 6, 7, 0.86), rgba(5, 6, 7, 0.38) 52%, rgba(5, 6, 7, 0.08)), radial-gradient(circle at 30% 45%, transparent 0 32%, rgba(5, 6, 7, 0.42) 82%)'
+    : 'linear-gradient(90deg, rgba(5, 6, 7, 0.68), rgba(5, 6, 7, 0.24) 52%, rgba(5, 6, 7, 0.04)), radial-gradient(circle at 30% 45%, transparent 0 36%, rgba(5, 6, 7, 0.22) 86%)');
   content.style.background = preset.backgroundMode === 'transparent' ? '#f4f0e8' : '#eceff1';
   tileA.style.background = backgroundCss({ ...preset, backgroundMode: 'solid', backgroundOpacity: 0.94 }, 'preview');
   tileB.style.background = 'transparent';
@@ -805,6 +856,8 @@ function backgroundCss(preset, context = 'preview') {
   if (mode === 'transparent') {
     return context === 'editor'
       ? 'linear-gradient(45deg, #090b0d 25%, #050607 25%, #050607 50%, #090b0d 50%, #090b0d 75%, #050607 75%) 0 0 / 32px 32px'
+      : context === 'stage'
+        ? '#050607'
       : 'transparent';
   }
   const a = hexToRgb(colorA);

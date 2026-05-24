@@ -187,7 +187,10 @@ export function createParticleHero(container, options = {}) {
 
 function applyContainerBackground(root, preset) {
   const mode = preset.backgroundMode ?? 'transparent';
-  if (mode === 'transparent') return;
+  if (mode === 'transparent') {
+    root.style.background = 'transparent';
+    return;
+  }
   const opacity = preset.backgroundOpacity ?? 1;
   const colorA = preset.backgroundColors?.[0] ?? '#050607';
   const colorB = preset.backgroundColors?.[1] ?? '#101827';
@@ -213,6 +216,7 @@ function buildGeometry(preset, count) {
   const positions = new Float32Array(count * 3);
   const normals = new Float32Array(count * 3);
   const seeds = new Float32Array(count);
+  const kinds = new Float32Array(count);
 
   for (let i = 0; i < count; i += 1) {
     const p = generatePoint(preset, i, count);
@@ -224,12 +228,14 @@ function buildGeometry(preset, count) {
     normals[i * 3 + 1] = normal.y || 1;
     normals[i * 3 + 2] = normal.z || 0;
     seeds[i] = random(i + 17.7);
+    kinds[i] = p.kind ?? 0;
   }
 
   const geometry = new BufferGeometry();
   geometry.setAttribute('position', new BufferAttribute(positions, 3));
   geometry.setAttribute('normal', new BufferAttribute(normals, 3));
   geometry.setAttribute('aSeed', new BufferAttribute(seeds, 1));
+  geometry.setAttribute('aKind', new BufferAttribute(kinds, 1));
   return geometry;
 }
 
@@ -286,11 +292,38 @@ function generatePoint(preset, i, count) {
     return new Vector3((col / columns - 0.5) * w, (r2 - 0.5) * d, (r3 - 0.5) * 30);
   }
 
+  if (preset.shape === 'laserBeam') {
+    if (r1 < 0.38) {
+      const y = (r2 - 0.5) * d * 1.28;
+      const spread = 0.18 + Math.pow(r3, 2.4) * 1.2;
+      return withKind(new Vector3((random(i + 9) - 0.5) * spread, y, (random(i + 10) - 0.5) * spread), 1);
+    }
+    if (r1 < 0.72) {
+      const y = (r2 - 0.5) * d * 1.18;
+      const angle = r3 * Math.PI * 2;
+      const radius = 1.6 + Math.pow(random(i + 11), 1.7) * w * 0.09;
+      const twist = y * 0.065;
+      return withKind(new Vector3(Math.cos(angle + twist) * radius, y, Math.sin(angle + twist) * radius), 2);
+    }
+    if (r1 < 0.88) {
+      const angle = r2 * Math.PI * 2;
+      const radius = Math.pow(r3, 0.55) * w * 0.48;
+      const y = -d * 0.62 + Math.sin(radius * 0.16 + angle * 2.0) * 3.5;
+      return withKind(new Vector3(Math.cos(angle) * radius, y, Math.sin(angle) * radius * 0.32), 3);
+    }
+    return withKind(new Vector3((r2 - 0.5) * w * 1.45, (random(i + 12) - 0.5) * d * 1.08, (r3 - 0.5) * 24), 4);
+  }
+
   const theta = r1 * Math.PI * 2;
   const radius = 8 + Math.pow(r2, 0.55) * w * 0.56;
   const tunnel = (r3 - 0.5) * d;
   const twist = tunnel * 0.045;
   return new Vector3(Math.cos(theta + twist) * radius, Math.sin(theta + twist) * radius, tunnel * 0.22);
+}
+
+function withKind(vector, kind) {
+  vector.kind = kind;
+  return vector;
 }
 
 function random(seed) {
@@ -308,9 +341,12 @@ function colorModeIndex(value) {
 
 const vertexShader = `
   attribute float aSeed;
+  attribute float aKind;
   varying float vSeed;
   varying float vHeight;
   varying float vRadial;
+  varying float vKind;
+  varying float vPulse;
   varying vec3 vWorld;
   uniform float uTime;
   uniform float uSize;
@@ -343,6 +379,13 @@ const vertexShader = `
       cos(t * 0.9 + position.y * uTerrainScale * 1.35);
     float terrainRipple = sin(t * 0.7 + length(position.xy) * uTerrainScale * 0.85);
     p.z += (terrainWave * 0.72 + terrainRipple * 0.28) * uTerrainMotion;
+    float beamProgress = clamp((position.y / 150.0) + 0.5, 0.0, 1.0);
+    float pulseHead = fract(1.0 - beamProgress + t * 0.38);
+    float pulse = exp(-pow((pulseHead - 0.14) / 0.055, 2.0));
+    if (aKind > 0.5 && aKind < 2.5) {
+      p.xz *= 1.0 + pulse * 0.22;
+      p.y -= pulse * 1.8;
+    }
 
     vec2 d = p.xy - uPointer;
     float dist = length(d);
@@ -359,9 +402,13 @@ const vertexShader = `
     vec4 mv = viewMatrix * world;
     gl_Position = projectionMatrix * mv;
     gl_PointSize = uSize * 920.0 * (1.0 / max(12.0, -mv.z));
+    if (aKind > 0.5 && aKind < 1.5) gl_PointSize *= 1.4 + pulse * 2.9;
+    if (aKind > 1.5 && aKind < 2.5) gl_PointSize *= 1.2 + pulse * 1.5;
     vSeed = aSeed;
     vHeight = clamp((p.z + 45.0) / 90.0, 0.0, 1.0);
     vRadial = clamp(length(p.xy) / 80.0, 0.0, 1.0);
+    vKind = aKind;
+    vPulse = pulse;
     vWorld = world.xyz;
   }
 `;
@@ -370,6 +417,8 @@ const fragmentShader = `
   varying float vSeed;
   varying float vHeight;
   varying float vRadial;
+  varying float vKind;
+  varying float vPulse;
   varying vec3 vWorld;
   uniform float uSoftness;
   uniform int uColorMode;
@@ -398,8 +447,12 @@ const fragmentShader = `
     if (uColorMode == 2) colorT = vHeight;
     if (uColorMode == 3) colorT = clamp((vWorld.x + 70.0) / 140.0, 0.0, 1.0);
     vec3 color = gradient(colorT);
+    if (vKind > 0.5 && vKind < 1.5) color = mix(color, vec3(1.0), 0.78 + vPulse * 0.2);
+    if (vKind > 1.5 && vKind < 2.5) color = mix(color, uColorB, 0.45 + vPulse * 0.4);
     float edge = smoothstep(1.25, 0.2, length(vWorld.xy) / 90.0);
     float alpha = (core + glow) * mix(1.0, edge, uVignette);
+    if (vKind > 0.5 && vKind < 1.5) alpha *= 2.0 + vPulse * 4.0;
+    if (vKind > 1.5 && vKind < 2.5) alpha *= 0.86 + vPulse * 1.7;
     gl_FragColor = vec4(color, alpha);
   }
 `;
