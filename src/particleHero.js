@@ -1,0 +1,367 @@
+import {
+  AdditiveBlending,
+  BufferAttribute,
+  BufferGeometry,
+  Clock,
+  Color,
+  PerspectiveCamera,
+  Points,
+  Scene,
+  ShaderMaterial,
+  Vector2,
+  Vector3,
+  WebGLRenderer,
+} from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+
+const defaults = {
+  name: 'hero-particles',
+  shape: 'cosmicTube',
+  density: 22000,
+  width: 86,
+  depth: 115,
+  size: 0.16,
+  dotSoftness: 0.24,
+  flowSpeed: 0.7,
+  turbulence: 0.78,
+  interaction: 'repel',
+  interactionRadius: 0.34,
+  interactionStrength: 2.1,
+  colorMode: 'random',
+  colorScale: 0.8,
+  colorOffset: 0,
+  colors: ['#7ee7ff', '#d66ff8', '#fff7c8'],
+  bloom: 0.72,
+  vignette: 0.75,
+  cameraZ: 74,
+  cameraX: 0,
+  cameraY: 0,
+  autoRotate: true,
+  rotationSpeed: 0.15,
+};
+
+export function createParticleHero(container, options = {}) {
+  const root = typeof container === 'string' ? document.querySelector(container) : container;
+  if (!root) throw new Error('createParticleHero: container not found');
+
+  const preset = { ...defaults, ...options };
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const mobile = window.matchMedia('(max-width: 720px)').matches;
+  const density = reducedMotion ? Math.min(preset.density, 4000) : mobile ? Math.floor(preset.density * 0.45) : preset.density;
+
+  const canvas = document.createElement('canvas');
+  canvas.className = 'particle-hero-canvas';
+  root.prepend(canvas);
+
+  const renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true });
+  renderer.setClearColor(0x000000, 0);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, mobile ? 1.25 : 1.6));
+
+  const scene = new Scene();
+  const camera = new PerspectiveCamera(75, 1, 0.1, 600);
+  camera.position.set(preset.cameraX ?? 0, preset.cameraY ?? 0, preset.cameraZ);
+  camera.lookAt(0, 0, 0);
+
+  const composer = new EffectComposer(renderer);
+  const bloom = new UnrealBloomPass(new Vector2(1, 1), preset.bloom, 0.5, 0.12);
+  composer.addPass(new RenderPass(scene, camera));
+  composer.addPass(bloom);
+
+  const pointer = {
+    target: new Vector2(9999, 9999),
+    smooth: new Vector2(9999, 9999),
+    active: 0,
+  };
+
+  const uniforms = {
+    uTime: { value: 0 },
+    uSize: { value: preset.size },
+    uSoftness: { value: preset.dotSoftness },
+    uFlowSpeed: { value: reducedMotion ? 0.08 : preset.flowSpeed },
+    uTurbulence: { value: preset.turbulence },
+    uPointer: { value: pointer.smooth },
+    uPointerActive: { value: 0 },
+    uPointerRadius: { value: preset.interactionRadius },
+    uPointerStrength: { value: preset.interactionStrength },
+    uInteractionMode: { value: modeIndex(preset.interaction) },
+    uColorMode: { value: colorModeIndex(preset.colorMode) },
+    uColorScale: { value: preset.colorScale },
+    uColorOffset: { value: preset.colorOffset },
+    uVignette: { value: preset.vignette },
+    uColorA: { value: new Color(preset.colors[0]) },
+    uColorB: { value: new Color(preset.colors[1]) },
+    uColorC: { value: new Color(preset.colors[2]) },
+  };
+
+  const material = new ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: AdditiveBlending,
+    uniforms,
+    vertexShader,
+    fragmentShader,
+  });
+
+  const geometry = buildGeometry(preset, density);
+  const points = new Points(geometry, material);
+  scene.add(points);
+
+  const clock = new Clock();
+  let frame = 0;
+  let disposed = false;
+
+  function resize() {
+    const width = root.clientWidth || window.innerWidth;
+    const height = root.clientHeight || window.innerHeight;
+    camera.aspect = width / height;
+    camera.updateProjectionMatrix();
+    renderer.setSize(width, height, false);
+    composer.setSize(width, height);
+    bloom.setSize(width, height);
+  }
+
+  function animate() {
+    if (disposed) return;
+    frame = requestAnimationFrame(animate);
+    const time = clock.getElapsedTime();
+    uniforms.uTime.value = time;
+    pointer.smooth.lerp(pointer.target, 0.12);
+    uniforms.uPointerActive.value += (pointer.active - uniforms.uPointerActive.value) * 0.08;
+
+    if (preset.autoRotate && !reducedMotion) {
+      points.rotation.z += preset.rotationSpeed * 0.002;
+      points.rotation.y = Math.sin(time * 0.1) * 0.08;
+    }
+
+    composer.render();
+  }
+
+  function setPointer(event) {
+    const rect = canvas.getBoundingClientRect();
+    const point = event.touches?.[0] ?? event;
+    const x = ((point.clientX - rect.left) / rect.width - 0.5) * preset.width;
+    const y = -((point.clientY - rect.top) / rect.height - 0.5) * preset.depth;
+    pointer.target.set(x, y);
+    pointer.active = 1;
+  }
+
+  function releasePointer() {
+    pointer.active = 0;
+  }
+
+  root.addEventListener('pointermove', setPointer);
+  root.addEventListener('pointerdown', setPointer);
+  root.addEventListener('pointerleave', releasePointer);
+  root.addEventListener('touchmove', setPointer, { passive: true });
+  window.addEventListener('resize', resize);
+
+  resize();
+  animate();
+
+  return {
+    destroy() {
+      disposed = true;
+      cancelAnimationFrame(frame);
+      window.removeEventListener('resize', resize);
+      root.removeEventListener('pointermove', setPointer);
+      root.removeEventListener('pointerdown', setPointer);
+      root.removeEventListener('pointerleave', releasePointer);
+      root.removeEventListener('touchmove', setPointer);
+      canvas.remove();
+      geometry.dispose();
+      material.dispose();
+      renderer.dispose();
+    },
+  };
+}
+
+function buildGeometry(preset, count) {
+  const positions = new Float32Array(count * 3);
+  const normals = new Float32Array(count * 3);
+  const seeds = new Float32Array(count);
+
+  for (let i = 0; i < count; i += 1) {
+    const p = generatePoint(preset, i, count);
+    positions[i * 3] = p.x;
+    positions[i * 3 + 1] = p.y;
+    positions[i * 3 + 2] = p.z;
+    const normal = p.clone().normalize();
+    normals[i * 3] = normal.x || 0;
+    normals[i * 3 + 1] = normal.y || 1;
+    normals[i * 3 + 2] = normal.z || 0;
+    seeds[i] = random(i + 17.7);
+  }
+
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new BufferAttribute(positions, 3));
+  geometry.setAttribute('normal', new BufferAttribute(normals, 3));
+  geometry.setAttribute('aSeed', new BufferAttribute(seeds, 1));
+  return geometry;
+}
+
+function generatePoint(preset, i, count) {
+  const u = i / count;
+  const r1 = random(i + 1);
+  const r2 = random(i + 2);
+  const r3 = random(i + 3);
+  const w = preset.width;
+  const d = preset.depth;
+
+  if (preset.shape === 'galaxyVortex') {
+    const arm = Math.floor(r1 * 5);
+    const radius = Math.pow(r2, 0.6) * w * 0.48;
+    const angle = arm * Math.PI * 0.4 + radius * 0.16 + r3 * 0.45;
+    return new Vector3(Math.cos(angle) * radius, Math.sin(angle) * radius, (r3 - 0.5) * d * 0.22);
+  }
+
+  if (preset.shape === 'topographic') {
+    const cols = Math.ceil(Math.sqrt(count * (w / d)));
+    const x = ((i % cols) / cols - 0.5) * w;
+    const y = (Math.floor(i / cols) / Math.ceil(count / cols) - 0.5) * d;
+    const z = (Math.sin(x * 0.16) + Math.cos(y * 0.13) + Math.sin((x + y) * 0.09)) * 4.2;
+    return new Vector3(x, y, z);
+  }
+
+  if (preset.shape === 'knot') {
+    const t = u * Math.PI * 2 * 5;
+    const p = 2;
+    const q = 3;
+    const radius = w * 0.27;
+    const tube = 4.5 + r1 * 5;
+    return new Vector3(
+      (radius + tube * Math.cos(q * t)) * Math.cos(p * t),
+      (radius + tube * Math.cos(q * t)) * Math.sin(p * t),
+      tube * Math.sin(q * t) * 2.2
+    );
+  }
+
+  if (preset.shape === 'sphere') {
+    const theta = r1 * Math.PI * 2;
+    const phi = Math.acos(2 * r2 - 1);
+    const radius = w * 0.38 * Math.pow(r3, 0.25);
+    return new Vector3(
+      radius * Math.sin(phi) * Math.cos(theta),
+      radius * Math.sin(phi) * Math.sin(theta),
+      radius * Math.cos(phi)
+    );
+  }
+
+  if (preset.shape === 'matrixRain') {
+    const columns = Math.max(8, Math.floor(w * 0.55));
+    const col = Math.floor(r1 * columns);
+    return new Vector3((col / columns - 0.5) * w, (r2 - 0.5) * d, (r3 - 0.5) * 30);
+  }
+
+  const theta = r1 * Math.PI * 2;
+  const radius = 8 + Math.pow(r2, 0.55) * w * 0.56;
+  const tunnel = (r3 - 0.5) * d;
+  const twist = tunnel * 0.045;
+  return new Vector3(Math.cos(theta + twist) * radius, Math.sin(theta + twist) * radius, tunnel * 0.22);
+}
+
+function random(seed) {
+  const x = Math.sin(seed * 999.23) * 43758.5453;
+  return x - Math.floor(x);
+}
+
+function modeIndex(value) {
+  return ['repel', 'attract', 'swirl', 'lift'].indexOf(value);
+}
+
+function colorModeIndex(value) {
+  return ['random', 'radial', 'height', 'linear'].indexOf(value);
+}
+
+const vertexShader = `
+  attribute float aSeed;
+  varying float vSeed;
+  varying float vHeight;
+  varying float vRadial;
+  varying vec3 vWorld;
+  uniform float uTime;
+  uniform float uSize;
+  uniform float uFlowSpeed;
+  uniform float uTurbulence;
+  uniform vec2 uPointer;
+  uniform float uPointerActive;
+  uniform float uPointerRadius;
+  uniform float uPointerStrength;
+  uniform int uInteractionMode;
+
+  float hash(float n) { return fract(sin(n) * 43758.5453123); }
+  float noise(vec3 p) {
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float n = i.x + i.y * 57.0 + i.z * 113.0;
+    return mix(mix(mix(hash(n), hash(n + 1.0), f.x), mix(hash(n + 57.0), hash(n + 58.0), f.x), f.y), mix(mix(hash(n + 113.0), hash(n + 114.0), f.x), mix(hash(n + 170.0), hash(n + 171.0), f.x), f.y), f.z);
+  }
+
+  void main() {
+    vec3 p = position;
+    float t = uTime * uFlowSpeed;
+    float n = noise(vec3(p.xy * 0.035, aSeed * 4.0 + t));
+    p += normal * ((n - 0.5) * 4.0 * uTurbulence);
+    p.z += sin(t + aSeed * 19.0 + length(position.xy) * 0.1) * 0.8 * uTurbulence;
+
+    vec2 d = p.xy - uPointer;
+    float dist = length(d);
+    float influence = smoothstep(uPointerRadius * 70.0, 0.0, dist) * uPointerActive;
+    vec2 dir = normalize(d + 0.0001);
+    if (uInteractionMode == 0) p.xy += dir * influence * uPointerStrength * 5.0;
+    else if (uInteractionMode == 1) p.xy -= dir * influence * uPointerStrength * 5.0;
+    else if (uInteractionMode == 2) {
+      p.xy += vec2(-dir.y, dir.x) * influence * uPointerStrength * 6.0;
+      p.z += influence * uPointerStrength * 2.5;
+    } else p.z += influence * uPointerStrength * 6.0;
+
+    vec4 world = modelMatrix * vec4(p, 1.0);
+    vec4 mv = viewMatrix * world;
+    gl_Position = projectionMatrix * mv;
+    gl_PointSize = uSize * 920.0 * (1.0 / max(12.0, -mv.z));
+    vSeed = aSeed;
+    vHeight = clamp((p.z + 45.0) / 90.0, 0.0, 1.0);
+    vRadial = clamp(length(p.xy) / 80.0, 0.0, 1.0);
+    vWorld = world.xyz;
+  }
+`;
+
+const fragmentShader = `
+  varying float vSeed;
+  varying float vHeight;
+  varying float vRadial;
+  varying vec3 vWorld;
+  uniform float uSoftness;
+  uniform int uColorMode;
+  uniform float uColorScale;
+  uniform float uColorOffset;
+  uniform float uVignette;
+  uniform vec3 uColorA;
+  uniform vec3 uColorB;
+  uniform vec3 uColorC;
+
+  vec3 gradient(float t) {
+    t = fract(t * uColorScale + uColorOffset);
+    if (t < 0.5) return mix(uColorA, uColorB, smoothstep(0.0, 0.5, t));
+    return mix(uColorB, uColorC, smoothstep(0.5, 1.0, t));
+  }
+
+  void main() {
+    vec2 uv = gl_PointCoord - 0.5;
+    float d = length(uv);
+    float core = smoothstep(0.5, uSoftness, d);
+    float glow = smoothstep(0.5, 0.0, d) * 0.62;
+    if (core + glow < 0.02) discard;
+
+    float colorT = vSeed;
+    if (uColorMode == 1) colorT = vRadial;
+    if (uColorMode == 2) colorT = vHeight;
+    if (uColorMode == 3) colorT = clamp((vWorld.x + 70.0) / 140.0, 0.0, 1.0);
+    vec3 color = gradient(colorT);
+    float edge = smoothstep(1.25, 0.2, length(vWorld.xy) / 90.0);
+    float alpha = (core + glow) * mix(1.0, edge, uVignette);
+    gl_FragColor = vec4(color, alpha);
+  }
+`;

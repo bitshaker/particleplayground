@@ -1,0 +1,747 @@
+import './styles.css';
+import {
+  AmbientLight,
+  AdditiveBlending,
+  BufferAttribute,
+  BufferGeometry,
+  Clock,
+  Color,
+  Float32BufferAttribute,
+  LineBasicMaterial,
+  LineSegments,
+  MathUtils,
+  PerspectiveCamera,
+  Points,
+  Scene,
+  ShaderMaterial,
+  Vector2,
+  Vector3,
+  WebGLRenderer,
+} from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { createParticleHero } from './particleHero.js';
+import { DEFAULT_PRESET_NAME, PRESETS } from './presets/index.js';
+
+const state = structuredClone(PRESETS[DEFAULT_PRESET_NAME]);
+normalizeState();
+const pointer = {
+  screen: new Vector2(0, 0),
+  target: new Vector2(0, 0),
+  smooth: new Vector2(0, 0),
+  active: 0,
+};
+
+const app = document.querySelector('#app');
+app.innerHTML = `
+  <main class="shell">
+    <aside class="panel panel-left">
+      <section class="panel-section">
+        <h1>Particle Playground</h1>
+        <div class="view-toggle" role="group" aria-label="View mode">
+          <button class="active" id="editorMode" type="button">Editor</button>
+          <button id="pageMode" type="button">Page</button>
+        </div>
+        <label>Preset</label>
+        <select id="presetSelect"></select>
+        <div class="button-grid">
+          <button id="saveJson">Export JSON</button>
+          <button id="importJson">Import JSON</button>
+          <button id="copyRuntime">Copy Preset</button>
+          <button id="resetPreset">Reset</button>
+        </div>
+        <input id="importFile" type="file" accept="application/json" hidden />
+      </section>
+      <section class="panel-section">
+        <h2>Camera & Export</h2>
+        <p class="hint">Drag the canvas to orbit. Scroll to zoom. Hold shift while dragging to pan.</p>
+        <label>Camera Distance <input data-key="cameraZ" type="range" min="36" max="130" step="1" /></label>
+        <label>Camera X <input data-key="cameraX" type="range" min="-90" max="90" step="1" /></label>
+        <label>Camera Y <input data-key="cameraY" type="range" min="-90" max="90" step="1" /></label>
+        <label>Auto Rotate <input data-key="autoRotate" type="checkbox" /></label>
+        <label>Rotation Speed <input data-key="rotationSpeed" type="range" min="-1" max="1" step="0.01" /></label>
+        <div class="button-grid">
+          <button id="exportPng">Export PNG</button>
+          <button id="recordWebm">Record WebM</button>
+        </div>
+      </section>
+      <section class="panel-section">
+        <h2>Hero Embed</h2>
+        <p class="hint">Use presets here, then export JSON or copy the config for a site runtime.</p>
+        <textarea id="snippet" readonly></textarea>
+      </section>
+    </aside>
+
+    <section class="stage">
+      <div class="editor-view" id="editorView">
+        <canvas id="particleCanvas"></canvas>
+        <div class="hud">
+          <strong id="hudTitle">cosmic-tube</strong>
+          <span id="hudStats">0 particles</span>
+        </div>
+      </div>
+      <div class="page-preview" id="pagePreview" hidden>
+        <article class="preview-hero" id="previewHero">
+          <nav>
+            <strong>Northstar Labs</strong>
+            <span>Product Intelligence</span>
+          </nav>
+          <div class="preview-copy">
+            <p>Interactive Hero Background</p>
+            <h2>Design particle headers that respond to every visitor.</h2>
+            <button type="button">Request Access</button>
+          </div>
+        </article>
+        <section class="preview-content">
+          <div>
+            <p class="eyebrow">Embedded Elements</p>
+            <h3>Particles can live inside sections, cards, callouts, and product modules too.</h3>
+          </div>
+          <div class="element-grid">
+            <article class="particle-tile" id="previewTileA">
+              <h4>Signal Map</h4>
+            </article>
+            <article class="particle-tile compact" id="previewTileB">
+              <h4>Live Pulse</h4>
+            </article>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <aside class="panel panel-right">
+      <section class="panel-section">
+        <h2>Particle Generator</h2>
+        <label>Shape
+          <select data-key="shape">
+            <option value="cosmicTube">Cosmic Tube</option>
+            <option value="galaxyVortex">Galaxy Vortex</option>
+            <option value="topographic">Topographic</option>
+            <option value="knot">Knot</option>
+            <option value="sphere">Plasma Sphere</option>
+            <option value="matrixRain">Matrix Rain</option>
+          </select>
+        </label>
+        <label>Density <input data-key="density" type="range" min="1000" max="70000" step="500" /></label>
+        <label>Width <input data-key="width" type="range" min="20" max="150" step="1" /></label>
+        <label>Height / Depth <input data-key="depth" type="range" min="20" max="160" step="1" /></label>
+        <label>Particle Size <input data-key="size" type="range" min="0.02" max="0.5" step="0.01" /></label>
+        <label>Dot Softness <input data-key="dotSoftness" type="range" min="0.02" max="0.6" step="0.01" /></label>
+        <label>Connectors <input data-key="connectors" type="checkbox" /></label>
+      </section>
+
+      <section class="panel-section">
+        <h2>Motion & Interaction</h2>
+        <label>Flow Speed <input data-key="flowSpeed" type="range" min="0" max="3" step="0.01" /></label>
+        <label>Turbulence <input data-key="turbulence" type="range" min="0" max="3" step="0.01" /></label>
+        <label>Interaction
+          <select data-key="interaction">
+            <option value="repel">Repel</option>
+            <option value="attract">Attract</option>
+            <option value="swirl">Swirl</option>
+            <option value="lift">Lift</option>
+          </select>
+        </label>
+        <label>Pointer Radius <input data-key="interactionRadius" type="range" min="0.02" max="0.8" step="0.01" /></label>
+        <label>Pointer Strength <input data-key="interactionStrength" type="range" min="0" max="8" step="0.05" /></label>
+      </section>
+
+      <section class="panel-section">
+        <h2>Color & Effects</h2>
+        <label>Color Type
+          <select data-key="colorMode">
+            <option value="random">Random</option>
+            <option value="radial">Radial</option>
+            <option value="height">Height</option>
+            <option value="linear">Linear</option>
+          </select>
+        </label>
+        <label>Color Scale <input data-key="colorScale" type="range" min="0.05" max="3" step="0.01" /></label>
+        <label>Color Offset <input data-key="colorOffset" type="range" min="-1" max="1" step="0.01" /></label>
+        <div class="colors">
+          <input data-color-index="0" type="color" />
+          <input data-color-index="1" type="color" />
+          <input data-color-index="2" type="color" />
+        </div>
+        <label>Bloom <input data-key="bloom" type="range" min="0" max="1.5" step="0.01" /></label>
+        <label>Vignette <input data-key="vignette" type="range" min="0" max="1" step="0.01" /></label>
+      </section>
+    </aside>
+  </main>
+`;
+
+const canvas = document.querySelector('#particleCanvas');
+const renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: true });
+renderer.setClearColor(0x000000, 0);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.6));
+
+const scene = new Scene();
+scene.add(new AmbientLight(0xffffff, 1));
+
+const camera = new PerspectiveCamera(75, 1, 0.1, 600);
+const controls = new OrbitControls(camera, canvas);
+controls.enableDamping = true;
+controls.dampingFactor = 0.06;
+controls.minDistance = 28;
+controls.maxDistance = 180;
+controls.target.set(0, 0, 0);
+controls.addEventListener('end', () => {
+  state.cameraX = Number(camera.position.x.toFixed(1));
+  state.cameraY = Number(camera.position.y.toFixed(1));
+  state.cameraZ = Number(camera.position.z.toFixed(1));
+  document.querySelector('[data-key="cameraX"]').value = state.cameraX;
+  document.querySelector('[data-key="cameraY"]').value = state.cameraY;
+  document.querySelector('[data-key="cameraZ"]').value = state.cameraZ;
+  document.querySelector('#snippet').value = makeSnippet();
+});
+const clock = new Clock();
+const composer = new EffectComposer(renderer);
+const renderPass = new RenderPass(scene, camera);
+const bloomPass = new UnrealBloomPass(new Vector2(1, 1), state.bloom, 0.5, 0.12);
+composer.addPass(renderPass);
+composer.addPass(bloomPass);
+
+let points;
+let connectors;
+let geometry;
+let connectorGeometry;
+let previewHero;
+let previewTileA;
+let previewTileB;
+let previewMode = 'editor';
+
+const uniforms = {
+  uTime: { value: 0 },
+  uSize: { value: state.size },
+  uSoftness: { value: state.dotSoftness },
+  uFlowSpeed: { value: state.flowSpeed },
+  uTurbulence: { value: state.turbulence },
+  uPointer: { value: pointer.smooth },
+  uPointerActive: { value: 0 },
+  uPointerRadius: { value: state.interactionRadius },
+  uPointerStrength: { value: state.interactionStrength },
+  uInteractionMode: { value: modeIndex(state.interaction) },
+  uColorMode: { value: colorModeIndex(state.colorMode) },
+  uColorScale: { value: state.colorScale },
+  uColorOffset: { value: state.colorOffset },
+  uVignette: { value: state.vignette },
+  uColorA: { value: new Color(state.colors[0]) },
+  uColorB: { value: new Color(state.colors[1]) },
+  uColorC: { value: new Color(state.colors[2]) },
+};
+
+const material = new ShaderMaterial({
+  transparent: true,
+  depthWrite: false,
+  blending: AdditiveBlending,
+  uniforms,
+  vertexShader: `
+    attribute float aSeed;
+    attribute float aKind;
+    varying float vSeed;
+    varying float vDepth;
+    varying float vHeight;
+    varying float vRadial;
+    varying vec3 vWorld;
+    uniform float uTime;
+    uniform float uSize;
+    uniform float uFlowSpeed;
+    uniform float uTurbulence;
+    uniform vec2 uPointer;
+    uniform float uPointerActive;
+    uniform float uPointerRadius;
+    uniform float uPointerStrength;
+    uniform int uInteractionMode;
+
+    float hash(float n) { return fract(sin(n) * 43758.5453123); }
+    float noise(vec3 p) {
+      vec3 i = floor(p);
+      vec3 f = fract(p);
+      f = f * f * (3.0 - 2.0 * f);
+      float n = i.x + i.y * 57.0 + i.z * 113.0;
+      return mix(mix(mix(hash(n + 0.0), hash(n + 1.0), f.x),
+                     mix(hash(n + 57.0), hash(n + 58.0), f.x), f.y),
+                 mix(mix(hash(n + 113.0), hash(n + 114.0), f.x),
+                     mix(hash(n + 170.0), hash(n + 171.0), f.x), f.y), f.z);
+    }
+
+    void main() {
+      vec3 p = position;
+      float t = uTime * uFlowSpeed;
+      float n = noise(vec3(p.xy * 0.035, aSeed * 4.0 + t));
+      p += normal * ((n - 0.5) * 4.0 * uTurbulence);
+
+      float wave = sin(t + aSeed * 19.0 + length(position.xy) * 0.1);
+      p.z += wave * 0.8 * uTurbulence;
+
+      vec2 d = p.xy - uPointer;
+      float dist = length(d);
+      float influence = smoothstep(uPointerRadius * 70.0, 0.0, dist) * uPointerActive;
+      vec2 dir = normalize(d + 0.0001);
+      if (uInteractionMode == 0) {
+        p.xy += dir * influence * uPointerStrength * 5.0;
+      } else if (uInteractionMode == 1) {
+        p.xy -= dir * influence * uPointerStrength * 5.0;
+      } else if (uInteractionMode == 2) {
+        p.xy += vec2(-dir.y, dir.x) * influence * uPointerStrength * 6.0;
+        p.z += influence * uPointerStrength * 2.5;
+      } else {
+        p.z += influence * uPointerStrength * 6.0;
+      }
+
+      vec4 world = modelMatrix * vec4(p, 1.0);
+      vec4 mv = viewMatrix * world;
+      gl_Position = projectionMatrix * mv;
+      gl_PointSize = uSize * 920.0 * (1.0 / max(12.0, -mv.z));
+
+      vSeed = aSeed;
+      vDepth = clamp((-mv.z - 20.0) / 110.0, 0.0, 1.0);
+      vHeight = clamp((p.z + 45.0) / 90.0, 0.0, 1.0);
+      vRadial = clamp(length(p.xy) / 80.0, 0.0, 1.0);
+      vWorld = world.xyz;
+    }
+  `,
+  fragmentShader: `
+    varying float vSeed;
+    varying float vDepth;
+    varying float vHeight;
+    varying float vRadial;
+    varying vec3 vWorld;
+    uniform float uSoftness;
+    uniform int uColorMode;
+    uniform float uColorScale;
+    uniform float uColorOffset;
+    uniform float uVignette;
+    uniform vec3 uColorA;
+    uniform vec3 uColorB;
+    uniform vec3 uColorC;
+
+    vec3 gradient(float t) {
+      t = fract(t * uColorScale + uColorOffset);
+      if (t < 0.5) return mix(uColorA, uColorB, smoothstep(0.0, 0.5, t));
+      return mix(uColorB, uColorC, smoothstep(0.5, 1.0, t));
+    }
+
+    void main() {
+      vec2 uv = gl_PointCoord - 0.5;
+      float d = length(uv);
+      float core = smoothstep(0.5, uSoftness, d);
+      float glow = smoothstep(0.5, 0.0, d) * 0.62;
+      if (core + glow < 0.02) discard;
+
+      float colorT = vSeed;
+      if (uColorMode == 1) colorT = vRadial;
+      if (uColorMode == 2) colorT = vHeight;
+      if (uColorMode == 3) colorT = clamp((vWorld.x + 70.0) / 140.0, 0.0, 1.0);
+      vec3 color = gradient(colorT);
+      float edge = smoothstep(1.25, 0.2, length(vWorld.xy) / 90.0);
+      float alpha = (core + glow) * mix(1.0, edge, uVignette);
+      gl_FragColor = vec4(color, alpha);
+    }
+  `,
+});
+
+function random(seed) {
+  const x = Math.sin(seed * 999.23) * 43758.5453;
+  return x - Math.floor(x);
+}
+
+function buildParticles() {
+  if (points) scene.remove(points);
+  if (connectors) scene.remove(connectors);
+  geometry?.dispose();
+  connectorGeometry?.dispose();
+
+  const count = Math.floor(state.density);
+  const positions = new Float32Array(count * 3);
+  const normals = new Float32Array(count * 3);
+  const seeds = new Float32Array(count);
+  const kinds = new Float32Array(count);
+
+  for (let i = 0; i < count; i++) {
+    const p = generatePoint(i, count);
+    positions[i * 3] = p.x;
+    positions[i * 3 + 1] = p.y;
+    positions[i * 3 + 2] = p.z;
+    const normal = p.clone().normalize();
+    normals[i * 3] = normal.x || 0;
+    normals[i * 3 + 1] = normal.y || 1;
+    normals[i * 3 + 2] = normal.z || 0;
+    seeds[i] = random(i + 17.7);
+    kinds[i] = p.kind ?? 0;
+  }
+
+  geometry = new BufferGeometry();
+  geometry.setAttribute('position', new BufferAttribute(positions, 3));
+  geometry.setAttribute('normal', new BufferAttribute(normals, 3));
+  geometry.setAttribute('aSeed', new BufferAttribute(seeds, 1));
+  geometry.setAttribute('aKind', new BufferAttribute(kinds, 1));
+
+  points = new Points(geometry, material);
+  scene.add(points);
+
+  if (state.connectors) buildConnectors(positions, Math.min(count, 3200));
+
+  document.querySelector('#hudStats').textContent = `${count.toLocaleString()} particles`;
+}
+
+function generatePoint(i, count) {
+  const u = i / count;
+  const r1 = random(i + 1);
+  const r2 = random(i + 2);
+  const r3 = random(i + 3);
+  const w = state.width;
+  const d = state.depth;
+
+  if (state.shape === 'galaxyVortex') {
+    const arm = Math.floor(r1 * 5);
+    const radius = Math.pow(r2, 0.6) * w * 0.48;
+    const angle = arm * Math.PI * 0.4 + radius * 0.16 + r3 * 0.45;
+    return new Vector3(Math.cos(angle) * radius, Math.sin(angle) * radius, (r3 - 0.5) * d * 0.22);
+  }
+
+  if (state.shape === 'topographic') {
+    const cols = Math.ceil(Math.sqrt(count * (w / d)));
+    const x = ((i % cols) / cols - 0.5) * w;
+    const y = (Math.floor(i / cols) / Math.ceil(count / cols) - 0.5) * d;
+    const z = (Math.sin(x * 0.16) + Math.cos(y * 0.13) + Math.sin((x + y) * 0.09)) * 4.2;
+    return new Vector3(x, y, z);
+  }
+
+  if (state.shape === 'knot') {
+    const t = u * Math.PI * 2 * 5;
+    const p = 2;
+    const q = 3;
+    const radius = w * 0.27;
+    const tube = 4.5 + r1 * 5;
+    const x = (radius + tube * Math.cos(q * t)) * Math.cos(p * t);
+    const y = (radius + tube * Math.cos(q * t)) * Math.sin(p * t);
+    const z = tube * Math.sin(q * t) * 2.2;
+    return new Vector3(x, y, z);
+  }
+
+  if (state.shape === 'sphere') {
+    const theta = r1 * Math.PI * 2;
+    const phi = Math.acos(2 * r2 - 1);
+    const radius = w * 0.38 * Math.pow(r3, 0.25);
+    return new Vector3(
+      radius * Math.sin(phi) * Math.cos(theta),
+      radius * Math.sin(phi) * Math.sin(theta),
+      radius * Math.cos(phi)
+    );
+  }
+
+  if (state.shape === 'matrixRain') {
+    const columns = Math.floor(w * 0.55);
+    const col = Math.floor(r1 * columns);
+    const x = (col / columns - 0.5) * w;
+    const y = (r2 - 0.5) * d;
+    const z = (r3 - 0.5) * 30;
+    return new Vector3(x, y, z);
+  }
+
+  const theta = r1 * Math.PI * 2;
+  const radius = 8 + Math.pow(r2, 0.55) * w * 0.56;
+  const tunnel = (r3 - 0.5) * d;
+  const twist = tunnel * 0.045;
+  return new Vector3(Math.cos(theta + twist) * radius, Math.sin(theta + twist) * radius, tunnel * 0.22);
+}
+
+function buildConnectors(positions, count) {
+  const linePositions = [];
+  const stride = Math.max(1, Math.floor(count / 900));
+  for (let i = 0; i < count - stride; i += stride) {
+    if (random(i + 8) > 0.58) continue;
+    const j = i + stride;
+    linePositions.push(
+      positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2],
+      positions[j * 3], positions[j * 3 + 1], positions[j * 3 + 2]
+    );
+  }
+  connectorGeometry = new BufferGeometry();
+  connectorGeometry.setAttribute('position', new Float32BufferAttribute(linePositions, 3));
+  const lineMaterial = new LineBasicMaterial({
+    color: state.colors[1],
+    transparent: true,
+    opacity: 0.18,
+    blending: AdditiveBlending,
+  });
+  connectors = new LineSegments(connectorGeometry, lineMaterial);
+  scene.add(connectors);
+}
+
+function syncUniforms() {
+  uniforms.uSize.value = state.size;
+  uniforms.uSoftness.value = state.dotSoftness;
+  uniforms.uFlowSpeed.value = state.flowSpeed;
+  uniforms.uTurbulence.value = state.turbulence;
+  uniforms.uPointerRadius.value = state.interactionRadius;
+  uniforms.uPointerStrength.value = state.interactionStrength;
+  uniforms.uInteractionMode.value = modeIndex(state.interaction);
+  uniforms.uColorMode.value = colorModeIndex(state.colorMode);
+  uniforms.uColorScale.value = state.colorScale;
+  uniforms.uColorOffset.value = state.colorOffset;
+  uniforms.uVignette.value = state.vignette;
+  uniforms.uColorA.value.set(state.colors[0]);
+  uniforms.uColorB.value.set(state.colors[1]);
+  uniforms.uColorC.value.set(state.colors[2]);
+  bloomPass.strength = state.bloom;
+  applyCameraState();
+  document.querySelector('#hudTitle').textContent = state.name;
+  document.querySelector('#snippet').value = makeSnippet();
+  if (previewMode === 'page') schedulePreviewRender();
+}
+
+function applyCameraState() {
+  camera.position.set(state.cameraX ?? 0, state.cameraY ?? 0, state.cameraZ);
+  controls.target.set(0, 0, 0);
+  controls.update();
+}
+
+function modeIndex(value) {
+  return ['repel', 'attract', 'swirl', 'lift'].indexOf(value);
+}
+
+function colorModeIndex(value) {
+  return ['random', 'radial', 'height', 'linear'].indexOf(value);
+}
+
+function resize() {
+  const { clientWidth, clientHeight } = canvas.parentElement;
+  camera.aspect = clientWidth / clientHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(clientWidth, clientHeight, false);
+  composer.setSize(clientWidth, clientHeight);
+  bloomPass.setSize(clientWidth, clientHeight);
+}
+
+function animate() {
+  requestAnimationFrame(animate);
+  const elapsed = clock.getElapsedTime();
+  uniforms.uTime.value = elapsed;
+  pointer.smooth.lerp(pointer.target, 0.12);
+  uniforms.uPointerActive.value = MathUtils.lerp(uniforms.uPointerActive.value, pointer.active, 0.08);
+
+  if (points && state.autoRotate) {
+    points.rotation.z += state.rotationSpeed * 0.002;
+    points.rotation.y = Math.sin(elapsed * 0.1) * 0.08;
+    if (connectors) connectors.rotation.copy(points.rotation);
+  }
+
+  controls.update();
+  composer.render();
+}
+
+function setPointer(event) {
+  const rect = canvas.getBoundingClientRect();
+  const point = event.touches?.[0] ?? event;
+  const x = ((point.clientX - rect.left) / rect.width - 0.5) * state.width;
+  const y = -((point.clientY - rect.top) / rect.height - 0.5) * state.depth;
+  pointer.target.set(x, y);
+  pointer.active = 1;
+}
+
+function setupControls() {
+  const presetSelect = document.querySelector('#presetSelect');
+  presetSelect.innerHTML = Object.keys(PRESETS).map((key) => `<option value="${key}">${key}</option>`).join('');
+  presetSelect.value = DEFAULT_PRESET_NAME;
+  presetSelect.addEventListener('change', () => {
+    Object.assign(state, structuredClone(PRESETS[presetSelect.value]));
+    normalizeState();
+    refreshControls();
+    buildParticles();
+    syncUniforms();
+  });
+
+  document.querySelectorAll('[data-key]').forEach((input) => {
+    const key = input.dataset.key;
+    input.addEventListener('input', () => {
+      state[key] = input.type === 'checkbox' ? input.checked : input.type === 'range' ? Number(input.value) : input.value;
+      if (['density', 'width', 'depth', 'shape', 'connectors'].includes(key)) buildParticles();
+      syncUniforms();
+    });
+  });
+
+  document.querySelectorAll('[data-color-index]').forEach((input) => {
+    input.addEventListener('input', () => {
+      state.colors[Number(input.dataset.colorIndex)] = input.value;
+      syncUniforms();
+    });
+  });
+
+  document.querySelector('#resetPreset').addEventListener('click', () => {
+    Object.assign(state, structuredClone(PRESETS[presetSelect.value]));
+    normalizeState();
+    refreshControls();
+    buildParticles();
+    syncUniforms();
+  });
+  document.querySelector('#saveJson').addEventListener('click', downloadJson);
+  document.querySelector('#importJson').addEventListener('click', () => document.querySelector('#importFile').click());
+  document.querySelector('#importFile').addEventListener('change', importJson);
+  document.querySelector('#copyRuntime').addEventListener('click', copySnippet);
+  document.querySelector('#exportPng').addEventListener('click', exportPng);
+  document.querySelector('#recordWebm').addEventListener('click', recordWebm);
+  document.querySelector('#editorMode').addEventListener('click', () => setViewMode('editor'));
+  document.querySelector('#pageMode').addEventListener('click', () => setViewMode('page'));
+}
+
+function refreshControls() {
+  document.querySelectorAll('[data-key]').forEach((input) => {
+    const value = state[input.dataset.key];
+    if (input.type === 'checkbox') input.checked = Boolean(value);
+    else input.value = value;
+  });
+  document.querySelectorAll('[data-color-index]').forEach((input) => {
+    input.value = state.colors[Number(input.dataset.colorIndex)];
+  });
+  document.querySelector('#snippet').value = makeSnippet();
+}
+
+function downloadJson() {
+  const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = Object.assign(document.createElement('a'), { href: url, download: `${state.name}.json` });
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+async function importJson(event) {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  const imported = JSON.parse(await file.text());
+  Object.assign(state, imported);
+  state.name ||= 'custom-preset';
+  normalizeState();
+  refreshControls();
+  buildParticles();
+  syncUniforms();
+  event.target.value = '';
+}
+
+function makeSnippet() {
+  return `import { createParticleHero } from './particleHero.js';
+
+const particlePreset = ${JSON.stringify(state, null, 2)};
+
+createParticleHero('#hero-or-card', particlePreset);`;
+}
+
+function normalizeState() {
+  state.cameraX ??= 0;
+  state.cameraY ??= 0;
+  state.cameraZ ??= 74;
+  state.colors ??= ['#7ee7ff', '#d66ff8', '#fff7c8'];
+}
+
+async function copySnippet() {
+  await navigator.clipboard.writeText(makeSnippet());
+  flashButton('#copyRuntime', 'Copied');
+}
+
+function exportPng() {
+  composer.render();
+  const link = Object.assign(document.createElement('a'), {
+    href: canvas.toDataURL('image/png'),
+    download: `${state.name}.png`,
+  });
+  link.click();
+}
+
+function recordWebm() {
+  const button = document.querySelector('#recordWebm');
+  const stream = canvas.captureStream(60);
+  const recorder = new MediaRecorder(stream, { mimeType: 'video/webm' });
+  const chunks = [];
+  recorder.ondataavailable = (event) => chunks.push(event.data);
+  recorder.onstop = () => {
+    const blob = new Blob(chunks, { type: 'video/webm' });
+    const url = URL.createObjectURL(blob);
+    const link = Object.assign(document.createElement('a'), { href: url, download: `${state.name}.webm` });
+    link.click();
+    URL.revokeObjectURL(url);
+    button.disabled = false;
+    button.textContent = 'Record WebM';
+  };
+  button.disabled = true;
+  button.textContent = 'Recording 5s...';
+  recorder.start();
+  setTimeout(() => recorder.stop(), 5000);
+}
+
+function flashButton(selector, text) {
+  const button = document.querySelector(selector);
+  const old = button.textContent;
+  button.textContent = text;
+  setTimeout(() => { button.textContent = old; }, 900);
+}
+
+function setViewMode(mode) {
+  previewMode = mode;
+  const editor = document.querySelector('#editorView');
+  const preview = document.querySelector('#pagePreview');
+  const editorButton = document.querySelector('#editorMode');
+  const pageButton = document.querySelector('#pageMode');
+  editor.hidden = mode !== 'editor';
+  preview.hidden = mode !== 'page';
+  editorButton.classList.toggle('active', mode === 'editor');
+  pageButton.classList.toggle('active', mode === 'page');
+  if (mode === 'page') renderPreview();
+  else destroyPreview();
+  resize();
+}
+
+let previewTimer = 0;
+function schedulePreviewRender() {
+  window.clearTimeout(previewTimer);
+  previewTimer = window.setTimeout(renderPreview, 180);
+}
+
+function renderPreview() {
+  destroyPreview();
+
+  const heroPreset = structuredClone(state);
+  const tilePresetA = {
+    ...structuredClone(state),
+    density: Math.min(9000, Math.floor(state.density * 0.4)),
+    cameraZ: Math.max(42, state.cameraZ * 0.74),
+    interactionStrength: state.interactionStrength * 0.8,
+    vignette: Math.min(1, state.vignette + 0.12),
+  };
+  const tilePresetB = {
+    ...structuredClone(state),
+    density: Math.min(5200, Math.floor(state.density * 0.25)),
+    cameraZ: Math.max(36, state.cameraZ * 0.6),
+    size: state.size * 1.15,
+    autoRotate: true,
+    rotationSpeed: state.rotationSpeed || 0.18,
+  };
+
+  previewHero = createParticleHero('#previewHero', heroPreset);
+  previewTileA = createParticleHero('#previewTileA', tilePresetA);
+  previewTileB = createParticleHero('#previewTileB', tilePresetB);
+}
+
+function destroyPreview() {
+  previewHero?.destroy();
+  previewTileA?.destroy();
+  previewTileB?.destroy();
+  previewHero = null;
+  previewTileA = null;
+  previewTileB = null;
+}
+
+canvas.addEventListener('pointermove', setPointer);
+canvas.addEventListener('pointerdown', setPointer);
+canvas.addEventListener('touchmove', setPointer, { passive: true });
+canvas.addEventListener('pointerleave', () => { pointer.active = 0; });
+window.addEventListener('resize', resize);
+
+setupControls();
+refreshControls();
+buildParticles();
+syncUniforms();
+resize();
+animate();
