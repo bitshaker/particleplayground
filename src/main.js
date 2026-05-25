@@ -141,6 +141,8 @@ app.innerHTML = `
         <label>Terrain Scale <input data-key="terrainScale" type="range" min="0.02" max="0.35" step="0.01" /></label>
         <label>Beam Size <input data-key="beamSize" type="range" min="0.2" max="4" step="0.05" /></label>
         <label>Pulse Size <input data-key="pulseSize" type="range" min="0.015" max="0.25" step="0.005" /></label>
+        <label>Pulse Speed <input data-key="pulseSpeed" type="range" min="0.05" max="2" step="0.01" /></label>
+        <label>Pulse Gap <input data-key="pulseGap" type="range" min="0" max="3" step="0.05" /></label>
         <label>Floor Spill <input data-key="floorSpill" type="range" min="0" max="1.5" step="0.05" /></label>
         <label>Pulse Direction
           <select data-key="pulseDirection">
@@ -245,6 +247,8 @@ const uniforms = {
   uTerrainMotion: { value: state.terrainMotion },
   uTerrainScale: { value: state.terrainScale },
   uPulseSize: { value: state.pulseSize },
+  uPulseSpeed: { value: state.pulseSpeed },
+  uPulseGap: { value: state.pulseGap },
   uPulseDirection: { value: state.pulseDirection === 'up' ? -1 : 1 },
   uFloorSpill: { value: state.floorSpill },
   uPointer: { value: pointer.smooth },
@@ -275,6 +279,7 @@ const material = new ShaderMaterial({
     varying float vRadial;
     varying float vKind;
     varying float vPulse;
+    varying float vFlicker;
     varying vec3 vWorld;
     uniform float uTime;
     uniform float uSize;
@@ -283,6 +288,8 @@ const material = new ShaderMaterial({
     uniform float uTerrainMotion;
     uniform float uTerrainScale;
     uniform float uPulseSize;
+    uniform float uPulseSpeed;
+    uniform float uPulseGap;
     uniform float uPulseDirection;
     uniform vec2 uPointer;
     uniform float uPointerActive;
@@ -310,16 +317,31 @@ const material = new ShaderMaterial({
 
       float wave = sin(t + aSeed * 19.0 + length(position.xy) * 0.1);
       p.z += wave * 0.8 * uTurbulence;
+      if (aKind > 0.5 && aKind < 2.5) {
+        float filament = sin(t * 2.2 + position.y * 0.16 + aSeed * 36.0) *
+          cos(t * 1.55 + position.y * 0.07 + aSeed * 18.0);
+        vec2 strandDir = normalize(position.xz + vec2(sin(aSeed * 9.0), cos(aSeed * 11.0)) * 0.35);
+        p.xz += strandDir * filament * uTurbulence * 1.9;
+        p.y += sin(t * 1.8 + aSeed * 42.0) * 0.55 * uTurbulence;
+      }
+      if (aKind > 2.5 && aKind < 3.5) {
+        float floorFlow = sin(t * 1.4 + length(position.xz) * 0.17 + aSeed * 28.0);
+        p.y += floorFlow * uTerrainMotion * 2.1;
+        p.xz *= 1.0 + floorFlow * 0.018;
+      }
       float terrainWave = sin(t * 1.35 + position.x * uTerrainScale) *
         cos(t * 0.9 + position.y * uTerrainScale * 1.35);
       float terrainRipple = sin(t * 0.7 + length(position.xy) * uTerrainScale * 0.85);
       p.z += (terrainWave * 0.72 + terrainRipple * 0.28) * uTerrainMotion;
       float beamProgress = clamp((position.y / 150.0) + 0.5, 0.0, 1.0);
-      float pulseCenter = uPulseDirection > 0.0 ? fract(1.0 - t * 0.38) : fract(t * 0.38);
-      float pulse = exp(-pow((beamProgress - pulseCenter) / uPulseSize, 2.0));
+      float pulseCycle = 1.0 + max(0.0, uPulseGap);
+      float pulsePhase = mod(uTime * uPulseSpeed, pulseCycle);
+      float pulseCenter = uPulseDirection > 0.0 ? 1.0 - pulsePhase : pulsePhase;
+      float pulseActive = 1.0 - smoothstep(1.0, 1.0 + max(0.001, min(uPulseGap, 0.18)), pulsePhase);
+      float pulse = exp(-pow((beamProgress - pulseCenter) / uPulseSize, 2.0)) * pulseActive;
       if (aKind > 0.5 && aKind < 2.5) {
-        p.xz *= 1.0 + pulse * 0.22;
-        p.y -= pulse * 1.8;
+        p.xz *= 1.0 + pulse * 0.08;
+        p.y -= pulse * 0.8;
       }
 
       vec2 d = p.xy - uPointer;
@@ -341,8 +363,10 @@ const material = new ShaderMaterial({
       vec4 mv = viewMatrix * world;
       gl_Position = projectionMatrix * mv;
       gl_PointSize = uSize * 920.0 * (1.0 / max(12.0, -mv.z));
-      if (aKind > 0.5 && aKind < 1.5) gl_PointSize *= 1.4 + pulse * 2.9;
-      if (aKind > 1.5 && aKind < 2.5) gl_PointSize *= 1.2 + pulse * 1.5;
+      if (aKind > 0.5 && aKind < 1.5) gl_PointSize *= 1.35 + pulse * 0.85;
+      if (aKind > 1.5 && aKind < 2.5) gl_PointSize *= 1.12 + pulse * 0.72;
+      if (aKind > 2.5 && aKind < 3.5) gl_PointSize *= 1.15 + pulse * 0.95;
+      if (aKind > 3.5) gl_PointSize *= 0.7 + hash(aSeed * 87.0 + floor(t * 2.0)) * 0.8;
 
       vSeed = aSeed;
       vDepth = clamp((-mv.z - 20.0) / 110.0, 0.0, 1.0);
@@ -350,6 +374,7 @@ const material = new ShaderMaterial({
       vRadial = clamp(length(p.xy) / 80.0, 0.0, 1.0);
       vKind = aKind;
       vPulse = pulse;
+      vFlicker = 0.72 + 0.28 * sin(t * 4.1 + aSeed * 48.0 + position.y * 0.055);
       vWorld = world.xyz;
     }
   `,
@@ -360,6 +385,7 @@ const material = new ShaderMaterial({
     varying float vRadial;
     varying float vKind;
     varying float vPulse;
+    varying float vFlicker;
     varying vec3 vWorld;
     uniform float uSoftness;
     uniform int uColorMode;
@@ -391,11 +417,14 @@ const material = new ShaderMaterial({
       vec3 color = gradient(colorT);
       if (vKind > 0.5 && vKind < 1.5) color = mix(color, vec3(1.0), 0.78 + vPulse * 0.2);
       if (vKind > 1.5 && vKind < 2.5) color = mix(color, uColorB, 0.45 + vPulse * 0.4);
+      if (vKind > 2.5 && vKind < 3.5) color = mix(color, mix(uColorB, uColorC, 0.45), 0.62);
+      if (vKind > 3.5) color = mix(color, uColorC, 0.52);
       float edge = smoothstep(1.25, 0.2, length(vWorld.xy) / 90.0);
       float alpha = (core + glow) * mix(1.0, edge, uVignette);
-      if (vKind > 0.5 && vKind < 1.5) alpha *= 2.0 + vPulse * 4.0;
-      if (vKind > 1.5 && vKind < 2.5) alpha *= 0.86 + vPulse * 1.7;
-      if (vKind > 2.5 && vKind < 3.5) alpha *= uFloorSpill;
+      if (vKind > 0.5 && vKind < 1.5) alpha *= (2.15 + vPulse * 2.1) * vFlicker;
+      if (vKind > 1.5 && vKind < 2.5) alpha *= (1.05 + vPulse * 1.1) * vFlicker;
+      if (vKind > 2.5 && vKind < 3.5) alpha *= uFloorSpill * (1.3 + vPulse * 0.9);
+      if (vKind > 3.5) alpha *= 0.7 * vFlicker;
       gl_FragColor = vec4(color, alpha);
     }
   `,
@@ -503,27 +532,34 @@ function generatePoint(i, count) {
   if (state.shape === 'laserBeam') {
     const beamSize = state.beamSize ?? 1;
     const floorSpill = state.floorSpill ?? 1;
-    const floorStart = 0.72;
-    const floorEnd = floorStart + 0.16 * Math.min(1.5, floorSpill);
-    if (r1 < 0.38) {
-      const y = (r2 - 0.5) * d * 1.28;
-      const spread = (0.18 + Math.pow(r3, 2.4) * 1.2) * beamSize;
+    const floorStart = 0.66;
+    const floorEnd = floorStart + 0.22 * Math.min(1.5, floorSpill);
+    if (r1 < 0.34) {
+      const y = (r2 - 0.5) * d * 1.36;
+      const baseGlow = Math.pow(Math.max(0, -y / d + 0.62), 1.8);
+      const spread = (0.12 + Math.pow(r3, 2.8) * (1.0 + baseGlow * 1.4)) * beamSize;
       return withKind(new Vector3((random(i + 9) - 0.5) * spread, y, (random(i + 10) - 0.5) * spread), 1);
     }
-    if (r1 < 0.72) {
-      const y = (r2 - 0.5) * d * 1.18;
+    if (r1 < 0.66) {
+      const y = (r2 - 0.5) * d * 1.28;
       const angle = r3 * Math.PI * 2;
-      const radius = (1.6 + Math.pow(random(i + 11), 1.7) * w * 0.09) * beamSize;
-      const twist = y * 0.065;
-      return withKind(new Vector3(Math.cos(angle + twist) * radius, y, Math.sin(angle + twist) * radius), 2);
+      const ribbon = 0.82 + Math.sin(y * 0.14 + angle * 3.0) * 0.26;
+      const radius = (0.75 + Math.pow(random(i + 11), 1.35) * w * 0.085) * beamSize * ribbon;
+      const twist = y * 0.082 + Math.sin(y * 0.045 + random(i + 13) * 6.28) * 0.9;
+      return withKind(new Vector3(Math.cos(angle + twist) * radius, y, Math.sin(angle + twist) * radius * 0.78), 2);
     }
     if (r1 < floorEnd) {
       const angle = r2 * Math.PI * 2;
-      const radius = Math.pow(r3, 0.55) * w * 0.48 * Math.max(0.2, floorSpill);
-      const y = -d * 0.62 + Math.sin(radius * 0.16 + angle * 2.0) * 3.5;
-      return withKind(new Vector3(Math.cos(angle) * radius, y, Math.sin(angle) * radius * 0.32), 3);
+      const radius = Math.pow(r3, 0.46) * w * 0.56 * Math.max(0.2, floorSpill);
+      const stream = Math.sin(radius * 0.13 + angle * 4.0) * 2.8;
+      const y = -d * 0.43 - radius * 0.12 + stream;
+      const zSquash = 0.22 + random(i + 15) * 0.12;
+      return withKind(new Vector3(Math.cos(angle) * radius, y, Math.sin(angle) * radius * zSquash), 3);
     }
-    return withKind(new Vector3((r2 - 0.5) * w * 1.45, (random(i + 12) - 0.5) * d * 1.08, (r3 - 0.5) * 24), 4);
+    const y = (random(i + 12) - 0.5) * d * 1.1;
+    const x = (r2 - 0.5) * w * 1.55;
+    const drift = Math.sin(y * 0.08 + r3 * 8.0) * 5.0;
+    return withKind(new Vector3(x + drift, y, (r3 - 0.5) * 28), 4);
   }
 
   const theta = r1 * Math.PI * 2;
@@ -569,6 +605,8 @@ function syncUniforms() {
   uniforms.uTerrainMotion.value = state.terrainMotion ?? 0;
   uniforms.uTerrainScale.value = state.terrainScale ?? 0.08;
   uniforms.uPulseSize.value = state.pulseSize ?? 0.055;
+  uniforms.uPulseSpeed.value = state.pulseSpeed ?? 0.38;
+  uniforms.uPulseGap.value = state.pulseGap ?? 0;
   uniforms.uPulseDirection.value = state.pulseDirection === 'up' ? -1 : 1;
   uniforms.uFloorSpill.value = state.floorSpill ?? 1;
   uniforms.uPointerRadius.value = state.interactionRadius;
@@ -748,6 +786,8 @@ function normalizeState() {
   state.terrainScale ??= 0.08;
   state.beamSize ??= 1;
   state.pulseSize ??= 0.055;
+  state.pulseSpeed ??= 0.38;
+  state.pulseGap ??= 0;
   state.floorSpill ??= state.shape === 'laserBeam' ? 1 : 0;
   state.pulseDirection ??= 'down';
   state.colors ??= ['#7ee7ff', '#d66ff8', '#fff7c8'];
