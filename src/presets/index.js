@@ -14,6 +14,7 @@ import matrixRain from './matrix-rain.js';
 import plasmaSphereConnectors from './plasma-sphere-connectors.js';
 import plasmaSphereNebula from './plasma-sphere-nebula.js';
 import plasmaSphereWeb from './plasma-sphere-web.js';
+import smokeWisp from './smoke-wisp.js';
 import topoAuroraRidge from './topo-aurora-ridge.js';
 import topoMidnightDunes from './topo-midnight-dunes.js';
 import topoTerraced from './topo-terraced.js';
@@ -35,6 +36,7 @@ export const PRESETS = {
   [knotNeon.name]: knotNeon,
   [knotOrchid.name]: knotOrchid,
   [laserPulse.name]: laserPulse,
+  [smokeWisp.name]: smokeWisp,
   [plasmaSphereConnectors.name]: plasmaSphereConnectors,
   [plasmaSphereNebula.name]: plasmaSphereNebula,
   [plasmaSphereWeb.name]: plasmaSphereWeb,

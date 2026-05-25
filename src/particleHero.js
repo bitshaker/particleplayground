@@ -346,22 +346,31 @@ function generatePoint(preset, i, count) {
     const plume = Math.pow(r1, 0.92);
     const strand = random(i + 18);
     const angleSeed = random(i + 19);
-    const path = plume * Math.PI * 2.6;
-    const centerX = (plume - 0.52) * w * 0.94 + Math.sin(path + 0.45) * w * 0.08;
-    const centerY = (plume - 0.5) * d * 0.58 + Math.sin(path * 1.35) * d * 0.06;
-    const centerZ = Math.sin(path * 0.9 - 0.6) * 5.5;
+    const path = plume * Math.PI * 7.2;
+    const envelope = Math.sin(plume * Math.PI);
+    const centerX = (plume - 0.52) * w * 0.86
+      + Math.sin(path + 0.45) * w * 0.12
+      + Math.sin(path * 0.47 - 0.8) * w * 0.08 * envelope
+      + Math.sin(path * 1.72 + 1.15) * w * 0.045 * envelope;
+    const centerY = (plume - 0.5) * d * 0.48
+      + Math.sin(path * 0.82) * d * 0.13
+      + Math.cos(path * 1.58 + 0.4) * d * 0.045 * envelope
+      + Math.sin(path * 2.12 - 0.35) * d * 0.035 * envelope;
+    const centerZ = Math.sin(path * 0.78 - 0.6) * 8.5
+      + Math.cos(path * 1.42) * 3.8 * envelope
+      + Math.sin(path * 2.55 + 0.2) * 4.2 * envelope;
     const breadth = (1.8 + plume * 16.5) * spread;
 
-    if (strand < 0.48) {
-      const ribbonAngle = path * 2.2 + angleSeed * Math.PI * 2 + Math.sin(plume * 12.0) * 0.75;
-      const radius = (0.35 + Math.pow(r2, 1.9) * breadth * 0.62) * (0.82 + Math.sin(plume * 18.0) * 0.18);
+    if (strand < 0.34) {
+      const ribbonAngle = path * 3.65 + angleSeed * Math.PI * 2 + Math.sin(plume * 28.0) * 1.35;
+      const radius = (0.35 + Math.pow(r2, 1.9) * breadth * 0.76) * (0.72 + Math.sin(plume * 34.0) * 0.28);
       const x = centerX + Math.cos(ribbonAngle) * radius + Math.sin(plume * 23.0 + angleSeed * 4.0) * 1.8;
-      const y = centerY + Math.sin(ribbonAngle * 0.82) * radius * 0.42;
-      const z = centerZ + Math.sin(ribbonAngle) * radius * 0.62 + (r3 - 0.5) * 3.5;
+      const y = centerY + Math.sin(ribbonAngle * 0.92) * radius * 0.62;
+      const z = centerZ + Math.sin(ribbonAngle) * radius * 0.82 + (r3 - 0.5) * 3.5;
       return withKind(new Vector3(x, y, z), 5);
     }
 
-    if (strand < 0.84) {
+    if (strand < 0.88) {
       const hazeAngle = angleSeed * Math.PI * 2;
       const radius = Math.pow(r2, 0.58) * breadth * (0.64 + plume * 0.68);
       const x = centerX + Math.cos(hazeAngle) * radius * 1.12;
@@ -370,11 +379,11 @@ function generatePoint(preset, i, count) {
       return withKind(new Vector3(x, y, z), 6);
     }
 
-    const curlAngle = path * 3.4 + angleSeed * Math.PI * 2;
+    const curlAngle = path * 5.6 + angleSeed * Math.PI * 2 + Math.sin(plume * 31.0) * 0.9;
     const radius = (breadth * 0.34 + Math.pow(r2, 1.2) * breadth * 0.9);
-    const x = centerX + Math.cos(curlAngle) * radius * 0.74;
-    const y = centerY + Math.sin(curlAngle) * radius * 0.56;
-    const z = centerZ + Math.sin(curlAngle + plume * 3.0) * radius * 0.7;
+    const x = centerX + Math.cos(curlAngle) * radius * 0.9;
+    const y = centerY + Math.sin(curlAngle) * radius * 0.74;
+    const z = centerZ + Math.sin(curlAngle + plume * 4.0) * radius * 0.88;
     return withKind(new Vector3(x, y, z), 7);
   }
 
@@ -463,11 +472,17 @@ const vertexShader = `
       float curl = sin(t * 0.86 + plume * 15.0 + aSeed * 32.0) *
         cos(t * 0.52 + position.y * 0.075 + aSeed * 17.0);
       float drift = sin(t * 0.34 + plume * 7.0 + aSeed * 13.0);
+      float eddyA = sin(t * 1.24 + position.x * 0.12 + position.y * 0.08 + aSeed * 41.0);
+      float eddyB = cos(t * 0.92 - position.x * 0.065 + position.z * 0.16 + aSeed * 29.0);
+      float eddyC = sin(t * 1.62 + length(position.yz) * 0.095 + aSeed * 53.0);
       vec2 radial = normalize(position.xz + vec2(sin(aSeed * 20.0), cos(aSeed * 15.0)) * 2.0);
-      p.xz += vec2(-radial.y, radial.x) * curl * uSmokeCurl * (1.5 + plume * 4.8);
-      p.x += drift * uSmokeCurl * (1.0 + plume * 2.8);
-      p.y += sin(t * 0.64 + aSeed * 25.0) * uSmokeCurl * 1.3 + plume * uSmokeRise * 2.4;
-      p.z += cos(t * 0.72 + position.x * 0.045 + aSeed * 21.0) * uSmokeCurl * (0.9 + plume * 2.2);
+      vec2 tangent = vec2(-radial.y, radial.x);
+      p.xz += tangent * curl * uSmokeCurl * (1.8 + plume * 6.8);
+      p.xz += radial * eddyB * uSmokeCurl * (0.5 + plume * 2.4);
+      p.xy += vec2(-sin(eddyA), cos(eddyC)) * eddyA * uSmokeCurl * (0.35 + plume * 1.75);
+      p.x += drift * uSmokeCurl * (1.0 + plume * 3.6);
+      p.y += (sin(t * 0.64 + aSeed * 25.0) + eddyC * 0.8) * uSmokeCurl * 1.55 + plume * uSmokeRise * 2.8;
+      p.z += (cos(t * 0.72 + position.x * 0.045 + aSeed * 21.0) + eddyA * 0.7) * uSmokeCurl * (1.0 + plume * 3.1);
     }
     float terrainWave = sin(t * 1.35 + position.x * uTerrainScale) *
       cos(t * 0.9 + position.y * uTerrainScale * 1.35);
@@ -557,7 +572,7 @@ const fragmentShader = `
     if (vKind > 1.5 && vKind < 2.5) color = mix(color, uColorB, 0.45 + vPulse * 0.4);
     if (vKind > 2.5 && vKind < 3.5) color = mix(color, mix(uColorB, uColorC, 0.45), 0.62);
     if (vKind > 3.5) color = mix(color, uColorC, 0.52);
-    if (vKind > 4.5) color = mix(gradient(colorT), vec3(1.0), vKind < 5.5 ? 0.72 : 0.32);
+    if (vKind > 4.5) color = mix(gradient(colorT), vec3(1.0), vKind < 5.5 ? 0.48 : 0.18);
     float edge = smoothstep(1.25, 0.2, length(vWorld.xy) / 90.0);
     float alpha = (core + glow) * mix(1.0, edge, uVignette);
     if (vKind > 0.5 && vKind < 1.5) alpha *= (2.15 + vPulse * 2.1) * vFlicker;
@@ -566,7 +581,7 @@ const fragmentShader = `
     if (vKind > 3.5) alpha *= 0.7 * vFlicker;
     if (vKind > 4.5) {
       float smokeFade = smoothstep(1.08, 0.18, length(vWorld.xy) / 88.0);
-      float smokeBody = vKind < 5.5 ? 0.58 : vKind < 6.5 ? 0.18 : 0.32;
+      float smokeBody = vKind < 5.5 ? 0.22 : vKind < 6.5 ? 0.1 : 0.16;
       alpha *= smokeBody * smokeFade * (0.62 + vFlicker * 0.38);
     }
     gl_FragColor = vec4(color, alpha);
