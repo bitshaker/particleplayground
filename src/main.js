@@ -4,9 +4,11 @@ import {
   AdditiveBlending,
   BufferAttribute,
   BufferGeometry,
+  CanvasTexture,
   Clock,
   Color,
   Float32BufferAttribute,
+  LinearFilter,
   LineBasicMaterial,
   LineSegments,
   MathUtils,
@@ -209,6 +211,7 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.6));
 
 const scene = new Scene();
 scene.add(new AmbientLight(0xffffff, 1));
+let sceneBackgroundTexture = null;
 
 const camera = new PerspectiveCamera(75, 1, 0.1, 600);
 const controls = new OrbitControls(camera, canvas);
@@ -230,6 +233,7 @@ const clock = new Clock();
 const composer = new EffectComposer(renderer);
 const renderPass = new RenderPass(scene, camera);
 const bloomPass = new UnrealBloomPass(new Vector2(1, 1), state.bloom, 0.5, 0.12);
+bloomPass._basic.transparent = true;
 composer.addPass(renderPass);
 composer.addPass(bloomPass);
 
@@ -714,6 +718,7 @@ function applyEditorBackground() {
   const editor = document.querySelector('#editorView');
   editor.style.background = backgroundCss(state, 'editor');
   document.querySelector('.stage').style.background = backgroundCss(state, 'stage');
+  applySceneBackground(scene, state);
 }
 
 function applyCameraState() {
@@ -1017,6 +1022,52 @@ function backgroundCss(preset, context = 'preview') {
   const b = hexToRgb(colorB);
   if (mode === 'solid') return `rgba(${a.r}, ${a.g}, ${a.b}, ${opacity})`;
   return `linear-gradient(135deg, rgba(${a.r}, ${a.g}, ${a.b}, ${opacity}), rgba(${b.r}, ${b.g}, ${b.b}, ${opacity}))`;
+}
+
+function applySceneBackground(targetScene, preset) {
+  const nextBackground = makeSceneBackground(preset);
+  if (sceneBackgroundTexture && sceneBackgroundTexture !== nextBackground) {
+    sceneBackgroundTexture.dispose();
+    sceneBackgroundTexture = null;
+  }
+  if (nextBackground?.isTexture) sceneBackgroundTexture = nextBackground;
+  targetScene.background = nextBackground;
+}
+
+function makeSceneBackground(preset) {
+  const mode = preset.backgroundMode ?? 'transparent';
+  if (mode === 'transparent') return null;
+
+  const opacity = preset.backgroundOpacity ?? 1;
+  const colorA = preset.backgroundColors?.[0] ?? '#050607';
+  const colorB = preset.backgroundColors?.[1] ?? '#101827';
+  if (mode === 'solid') return new Color(compositeHex(colorA, opacity));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 32;
+  canvas.height = 32;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#050607';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.globalAlpha = opacity;
+  const gradient = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
+  gradient.addColorStop(0, colorA);
+  gradient.addColorStop(1, colorB);
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  const texture = new CanvasTexture(canvas);
+  texture.magFilter = LinearFilter;
+  texture.minFilter = LinearFilter;
+  return texture;
+}
+
+function compositeHex(hex, opacity, base = '#050607') {
+  if (opacity >= 1) return hex;
+  const fg = hexToRgb(hex);
+  const bg = hexToRgb(base);
+  const channel = (foreground, background) => Math.round(foreground * opacity + background * (1 - opacity));
+  return `rgb(${channel(fg.r, bg.r)}, ${channel(fg.g, bg.g)}, ${channel(fg.b, bg.b)})`;
 }
 
 function hexToRgb(hex) {

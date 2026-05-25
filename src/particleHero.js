@@ -2,8 +2,10 @@ import {
   AdditiveBlending,
   BufferAttribute,
   BufferGeometry,
+  CanvasTexture,
   Clock,
   Color,
+  LinearFilter,
   PerspectiveCamera,
   Points,
   Scene,
@@ -75,12 +77,14 @@ export function createParticleHero(container, options = {}) {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, mobile ? 1.25 : 1.6));
 
   const scene = new Scene();
+  const sceneBackgroundTexture = applySceneBackground(scene, preset);
   const camera = new PerspectiveCamera(75, 1, 0.1, 600);
   camera.position.set(preset.cameraX ?? 0, preset.cameraY ?? 0, preset.cameraZ);
   camera.lookAt(0, 0, 0);
 
   const composer = new EffectComposer(renderer);
   const bloom = new UnrealBloomPass(new Vector2(1, 1), preset.bloom, 0.5, 0.12);
+  bloom._basic.transparent = true;
   composer.addPass(new RenderPass(scene, camera));
   composer.addPass(bloom);
 
@@ -194,6 +198,7 @@ export function createParticleHero(container, options = {}) {
       root.removeEventListener('pointerleave', releasePointer);
       root.removeEventListener('touchmove', setPointer);
       canvas.remove();
+      sceneBackgroundTexture?.dispose();
       geometry.dispose();
       material.dispose();
       renderer.dispose();
@@ -215,6 +220,49 @@ function applyContainerBackground(root, preset) {
   root.style.background = mode === 'solid'
     ? `rgba(${a.r}, ${a.g}, ${a.b}, ${opacity})`
     : `linear-gradient(135deg, rgba(${a.r}, ${a.g}, ${a.b}, ${opacity}), rgba(${b.r}, ${b.g}, ${b.b}, ${opacity}))`;
+}
+
+function applySceneBackground(scene, preset) {
+  const mode = preset.backgroundMode ?? 'transparent';
+  if (mode === 'transparent') {
+    scene.background = null;
+    return null;
+  }
+
+  const opacity = preset.backgroundOpacity ?? 1;
+  const colorA = preset.backgroundColors?.[0] ?? '#050607';
+  const colorB = preset.backgroundColors?.[1] ?? '#101827';
+  if (mode === 'solid') {
+    scene.background = new Color(compositeHex(colorA, opacity));
+    return null;
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 32;
+  canvas.height = 32;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#050607';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.globalAlpha = opacity;
+  const gradient = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
+  gradient.addColorStop(0, colorA);
+  gradient.addColorStop(1, colorB);
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  const texture = new CanvasTexture(canvas);
+  texture.magFilter = LinearFilter;
+  texture.minFilter = LinearFilter;
+  scene.background = texture;
+  return texture;
+}
+
+function compositeHex(hex, opacity, base = '#050607') {
+  if (opacity >= 1) return hex;
+  const fg = hexToRgb(hex);
+  const bg = hexToRgb(base);
+  const channel = (foreground, background) => Math.round(foreground * opacity + background * (1 - opacity));
+  return `rgb(${channel(fg.r, bg.r)}, ${channel(fg.g, bg.g)}, ${channel(fg.b, bg.b)})`;
 }
 
 function hexToRgb(hex) {
